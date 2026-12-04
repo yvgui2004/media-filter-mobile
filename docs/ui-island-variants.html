@@ -1,0 +1,989 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>悬浮岛细节方案</title>
+<style>
+  :root {
+    --bg: #F1F1EC;
+    --page: #FAFAF8;
+    --surface: #FFFFFF;
+    --surface-2: #F4F4EF;
+    --bar: #E8E8E4;
+    --bar-border: rgba(26, 28, 27, .06);
+    --line: rgba(26, 28, 27, .09);
+    --ink: #1A1C1B;
+    --muted: #444845;
+    --faint: #747873;
+    --jade: #2E6F5E;
+    --jade-deep: #0B2B24;
+    --jade-container: #D9ECE6;
+    --on-jade: #FFFFFF;
+    --error: #BA1A1A;
+    --hover: rgba(255, 255, 255, .5);
+    --tile-selected-overlay: rgba(46, 111, 94, .17);
+    --check-ring: rgba(250, 250, 248, .92);
+    --shadow: 0 12px 28px rgba(20, 32, 26, .15), 0 2px 7px rgba(20, 32, 26, .07);
+    --highlight: inset 0 1px 0 rgba(255, 255, 255, .62);
+    --page-glow: rgba(46, 111, 94, .09);
+  }
+
+  body[data-theme="dark"] {
+    --bg: #0B0F0E;
+    --page: #101413;
+    --surface: #181C1B;
+    --surface-2: #1D2220;
+    --bar: #262B29;
+    --bar-border: rgba(225, 227, 225, .08);
+    --line: rgba(225, 227, 225, .11);
+    --ink: #E1E3E1;
+    --muted: #C0C8C4;
+    --faint: #8A938F;
+    --jade: #8FD3C0;
+    --jade-deep: #ACEFDC;
+    --jade-container: #145044;
+    --on-jade: #08221C;
+    --error: #FFB4AB;
+    --hover: rgba(255, 255, 255, .07);
+    --tile-selected-overlay: rgba(143, 211, 192, .15);
+    --check-ring: rgba(16, 20, 19, .9);
+    --shadow: 0 16px 34px rgba(0, 0, 0, .48), 0 2px 10px rgba(0, 0, 0, .28);
+    --highlight: inset 0 1px 0 rgba(255, 255, 255, .06);
+    --page-glow: rgba(143, 211, 192, .05);
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(1100px 620px at 12% -8%, var(--page-glow), transparent 62%),
+      var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+      "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    transition: background-color .25s ease, color .25s ease;
+  }
+  h1, h2, h3, p { margin: 0; }
+  .nowrap { white-space: nowrap; }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  svg { display: block; }
+  .wrap { max-width: 1128px; margin: 0 auto; padding: 52px 28px 96px; }
+
+  /* ---------- header ---------- */
+  .hero { max-width: 780px; padding-bottom: 30px; }
+  .eyebrow {
+    display: inline-flex; align-items: center; gap: 9px;
+    color: var(--jade); font-size: 11px; font-weight: 750;
+    letter-spacing: .14em; text-transform: uppercase;
+  }
+  .eyebrow::before { content: ""; width: 26px; height: 1px; background: currentColor; opacity: .55; }
+  .hero h1 {
+    margin: 15px 0 16px;
+    font-size: clamp(34px, 4.5vw, 54px);
+    line-height: 1.06; letter-spacing: -.04em; font-weight: 800;
+  }
+  .hero h1 em { font-style: normal; color: var(--jade); }
+  .hero p { max-width: 680px; color: var(--muted); font-size: 15px; line-height: 1.75; }
+  .constraints {
+    display: flex; flex-wrap: wrap; gap: 8px 10px; margin-top: 22px;
+  }
+  .constraint {
+    display: inline-flex; align-items: baseline; gap: 6px;
+    padding: 7px 11px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--surface);
+    color: var(--faint); font-size: 11.5px; font-weight: 600;
+  }
+  .constraint b { color: var(--ink); font-weight: 750; }
+
+  /* ---------- studio ---------- */
+  .studio {
+    display: grid; grid-template-columns: 376px minmax(0, 1fr);
+    gap: 58px; align-items: start; margin-top: 26px;
+  }
+  .phone-wrap {
+    --phone-scale: 1;
+    width: calc(376px * var(--phone-scale));
+    height: calc(796px * var(--phone-scale));
+    flex: none;
+  }
+  .phone {
+    width: 376px; height: 796px; padding: 8px; border-radius: 54px;
+    background: linear-gradient(155deg, #2C302E 0%, #171A19 52%, #242826 100%);
+    box-shadow:
+      0 42px 82px rgba(13, 23, 18, .28),
+      0 4px 14px rgba(13, 23, 18, .16),
+      inset 0 1px 1px rgba(255, 255, 255, .2);
+    transform: scale(var(--phone-scale)); transform-origin: top left;
+  }
+  body[data-theme="dark"] .phone {
+    box-shadow:
+      0 42px 82px rgba(0, 0, 0, .6),
+      0 0 0 1px rgba(255, 255, 255, .07),
+      inset 0 1px 1px rgba(255, 255, 255, .16);
+  }
+  .screen {
+    position: relative; width: 360px; height: 780px; overflow: hidden;
+    border-radius: 46px; background: var(--page);
+    transition: background-color .25s ease;
+  }
+  .screen::before {
+    content: ""; position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+    width: 9px; height: 9px; border-radius: 50%; background: #070908; z-index: 8;
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, .035);
+  }
+  .statusbar {
+    position: relative; z-index: 4; height: 32px; padding: 0 22px;
+    display: flex; align-items: center; justify-content: space-between;
+    color: var(--ink); font-size: 11.5px; font-weight: 700; letter-spacing: -.01em;
+  }
+  .status-right { display: flex; align-items: center; gap: 6px; }
+  .signal { display: flex; align-items: flex-end; gap: 2px; height: 10px; }
+  .signal i { display: block; width: 2.5px; border-radius: 1px; background: currentColor; }
+  .signal i:nth-child(1) { height: 4px; }
+  .signal i:nth-child(2) { height: 6px; }
+  .signal i:nth-child(3) { height: 8px; }
+  .signal i:nth-child(4) { height: 10px; }
+  .wifi { width: 14px; height: 11px; }
+  .battery {
+    position: relative; display: block; width: 20px; height: 10px;
+    border: 1.4px solid currentColor; border-radius: 3px; padding: 1.4px;
+  }
+  .battery::after {
+    content: ""; position: absolute; right: -3px; top: 2px; width: 1.5px; height: 4px;
+    border-radius: 0 1px 1px 0; background: currentColor;
+  }
+  .battery i { display: block; width: 78%; height: 100%; border-radius: 1px; background: currentColor; }
+
+  .appbar {
+    height: 56px; padding: 0 18px;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .appbar h2 { font-size: 22px; font-weight: 800; letter-spacing: -.035em; }
+  .appbar .search {
+    width: 38px; height: 38px; border-radius: 50%;
+    display: grid; place-items: center; color: var(--muted);
+    background: var(--surface-2);
+  }
+  .appbar .search svg { width: 20px; height: 20px; }
+
+  .gallery {
+    position: absolute; top: 88px; left: 12px; right: 12px; bottom: 0;
+    overflow: hidden;
+  }
+  .date-row {
+    display: flex; align-items: baseline; justify-content: space-between;
+    padding: 2px 4px 7px;
+  }
+  .date-row h3 { font-size: 12.5px; font-weight: 750; letter-spacing: -.01em; }
+  .date-row span { font-size: 10.5px; color: var(--faint); font-weight: 550; }
+  .date-row.second { margin-top: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; }
+  .tile {
+    position: relative; aspect-ratio: 1; overflow: hidden; border-radius: 5px;
+    background: var(--surface-2);
+  }
+  .tile::before {
+    content: ""; position: absolute; inset: 0;
+    background:
+      radial-gradient(circle at 70% 17%, rgba(255, 255, 255, .36), transparent 34%),
+      linear-gradient(160deg, rgba(255, 255, 255, .13), transparent 56%);
+  }
+  .tile.video::after {
+    content: "0:12"; position: absolute; right: 5px; bottom: 5px;
+    padding: 1px 4px; border-radius: 4px;
+    color: #fff; background: rgba(0, 0, 0, .38);
+    font-size: 8px; font-weight: 700; letter-spacing: .02em;
+  }
+  .tile .check {
+    position: absolute; top: 5px; right: 5px; z-index: 3;
+    display: none; place-items: center;
+    width: 19px; height: 19px; border-radius: 50%;
+    background: var(--jade); color: var(--on-jade);
+    box-shadow: 0 0 0 1.5px var(--check-ring), 0 2px 5px rgba(0, 0, 0, .16);
+  }
+  .tile .check svg { width: 13px; height: 13px; }
+  .screen.selecting .tile.selected::after {
+    content: ""; position: absolute; inset: 0; z-index: 2;
+    border: 2px solid var(--jade); border-radius: inherit;
+    background: var(--tile-selected-overlay);
+  }
+  .screen.selecting .tile.selected .check { display: grid; }
+  .screen.selecting .gallery { filter: saturate(.98); }
+
+  .dock {
+    position: absolute; left: 50%; bottom: 26px; z-index: 10;
+    transform: translateX(-50%);
+  }
+  .home-bar {
+    position: absolute; left: 50%; bottom: 8px; z-index: 9;
+    width: 134px; height: 5px; border-radius: 3px;
+    background: var(--ink); opacity: .26; transform: translateX(-50%);
+  }
+
+  /* ---------- the island ---------- */
+  .island {
+    position: relative; width: 312px; height: 70px; padding: 6px;
+    border-radius: 35px; background: var(--bar);
+    border: 1px solid var(--bar-border);
+    box-shadow: var(--shadow), var(--highlight);
+    display: flex; overflow: hidden;
+    transition: background-color .25s ease, border-color .25s ease;
+  }
+  .island.pop {
+    animation: island-pop .44s cubic-bezier(.34, 1.56, .64, 1);
+    transform-origin: 50% 100%;
+  }
+  @keyframes island-pop {
+    0% { opacity: 0; transform: scale(.86) translateY(9px); }
+    62% { opacity: 1; transform: scale(1.016) translateY(0); }
+    100% { opacity: 1; transform: scale(1) translateY(0); }
+  }
+  .island-inner { position: relative; width: 100%; height: 100%; display: flex; }
+  .indicator {
+    position: absolute; left: 0; top: 0; z-index: 0;
+    background: var(--jade-container);
+    transition:
+      transform .5s cubic-bezier(.34, 1.56, .64, 1),
+      background-color .25s ease,
+      border-radius .25s ease,
+      width .25s ease,
+      height .25s ease,
+      top .25s ease;
+    will-change: transform;
+  }
+  .slot {
+    position: relative; z-index: 1; width: 100px; height: 58px; flex: none;
+    display: flex; align-items: center; justify-content: center;
+    border-radius: 29px; color: var(--muted);
+    transition: color .25s ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .slot.active { color: var(--jade); }
+  .slot:focus-visible { outline: 2px solid var(--jade); outline-offset: -2px; }
+  .slot:active .icon-stack { transform: scale(.9); }
+  .icon-stack {
+    position: relative; width: 24px; height: 24px;
+    transition: transform .18s ease;
+  }
+  .icon-stack .ico {
+    position: absolute; inset: 0; display: grid; place-items: center;
+    transition: opacity .18s ease;
+  }
+  .icon-stack .ico svg { width: 24px; height: 24px; }
+  .icon-stack .filled { opacity: 0; }
+  .slot.active .icon-stack .filled { opacity: 1; }
+  .slot.active .icon-stack .outlined { opacity: 0; }
+
+  .v-a .indicator {
+    width: 48px; height: 48px; border-radius: 50%; top: 5px;
+    transform: translateX(calc(26px + var(--page) * 100px));
+  }
+  .v-b .indicator {
+    width: 88px; height: 46px; border-radius: 23px; top: 6px;
+    transform: translateX(calc(6px + var(--page) * 100px));
+  }
+  .v-c .indicator {
+    width: 16px; height: 3px; border-radius: 2px; top: 45px;
+    background: var(--jade);
+    transform: translateX(calc(42px + var(--page) * 100px));
+  }
+  .v-c .slot { transform: translateY(-3px); }
+  .v-d .indicator {
+    width: 48px; height: 48px; border-radius: 16px; top: 5px;
+    transform: translateX(calc(26px + var(--page) * 100px));
+  }
+
+  /* ---------- selection bar ---------- */
+  .selectbar { padding: 0 4px; align-items: center; }
+  .sb-close {
+    flex: none; width: 48px; height: 48px; border-radius: 50%;
+    display: grid; place-items: center; color: var(--ink);
+    transition: background-color .18s ease;
+  }
+  .sb-close:hover { background: var(--hover); }
+  .sb-close svg { width: 22px; height: 22px; }
+  .count-chip {
+    flex: none; min-width: 30px; height: 30px; margin-left: 2px; padding: 0 9px;
+    border-radius: 15px; background: var(--jade-container); color: var(--jade-deep);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 13px; font-weight: 750; letter-spacing: -.02em;
+    transition: height .2s ease, border-radius .2s ease, font-size .2s ease, padding .2s ease;
+  }
+  .selectbar .spacer { flex: 1; }
+  .sb-action {
+    flex: none; width: 48px; height: 48px; border-radius: 50%;
+    display: grid; place-items: center; color: var(--ink);
+    transition: background-color .18s ease, opacity .18s ease;
+  }
+  .sb-action:hover { background: var(--hover); }
+  .sb-action svg { width: 22px; height: 22px; }
+  .sb-action.delete { color: var(--error); }
+  .sb-action.disabled { opacity: .38; pointer-events: none; }
+
+  /* ---------- panel ---------- */
+  .panel { padding-top: 4px; }
+  .panel-kicker {
+    display: flex; align-items: center; gap: 8px;
+    color: var(--faint); font-size: 11px; font-weight: 750;
+    letter-spacing: .13em; text-transform: uppercase;
+  }
+  .panel-kicker b { color: var(--jade); font-size: 12px; }
+  .panel h2 {
+    margin: 7px 0 9px; font-size: 30px; line-height: 1.12;
+    font-weight: 800; letter-spacing: -.035em;
+  }
+  .panel .desc {
+    max-width: 590px; color: var(--muted); font-size: 14px; line-height: 1.72;
+  }
+  .switcher { display: flex; flex-wrap: wrap; gap: 8px; margin: 24px 0 18px; }
+  .sw-btn {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 8px 13px 8px 8px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--surface);
+    color: var(--muted); font-size: 12.5px; font-weight: 650;
+    transition: background-color .18s ease, border-color .18s ease, color .18s ease;
+  }
+  .sw-btn .letter {
+    display: grid; place-items: center; width: 24px; height: 24px;
+    border-radius: 50%; background: var(--surface-2);
+    color: var(--faint); font-size: 11px; font-weight: 800;
+  }
+  .sw-btn:hover { border-color: var(--faint); }
+  .sw-btn.active {
+    border-color: var(--jade); background: var(--jade-container); color: var(--jade-deep);
+  }
+  .sw-btn.active .letter { background: var(--jade); color: var(--on-jade); }
+  .sw-btn .rec {
+    padding: 2px 6px; border-radius: 999px; background: var(--jade);
+    color: var(--on-jade); font-size: 9px; font-weight: 800; letter-spacing: .04em;
+  }
+  .controls { display: flex; flex-wrap: wrap; gap: 9px; margin-bottom: 20px; }
+  .seg {
+    display: flex; padding: 3px; border-radius: 999px;
+    background: var(--surface); border: 1px solid var(--line);
+  }
+  .seg button {
+    padding: 7px 13px; border-radius: 999px;
+    color: var(--faint); font-size: 12px; font-weight: 650;
+    transition: background-color .18s ease, color .18s ease;
+  }
+  .seg button.active { background: var(--bar); color: var(--ink); }
+  .mode-hint { margin: -8px 0 18px; color: var(--faint); font-size: 11.5px; line-height: 1.5; }
+
+  .spec-grid {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px;
+  }
+  .spec {
+    padding: 12px 13px; border-radius: 14px;
+    border: 1px solid var(--line); background: var(--surface);
+  }
+  .spec span {
+    display: block; margin-bottom: 4px;
+    color: var(--faint); font-size: 9.5px; font-weight: 800;
+    letter-spacing: .08em; text-transform: uppercase;
+  }
+  .spec b { color: var(--ink); font-size: 12.5px; font-weight: 650; line-height: 1.4; }
+
+  .mini-note {
+    margin-top: 16px; padding: 13px 15px;
+    border-left: 2px solid var(--jade); border-radius: 0 12px 12px 0;
+    background: var(--surface); color: var(--muted);
+    font-size: 12px; line-height: 1.68;
+  }
+  .mini-note b { color: var(--ink); font-weight: 700; }
+
+  /* ---------- compare ---------- */
+  .compare { margin-top: 88px; }
+  .section-head {
+    display: flex; align-items: flex-end; justify-content: space-between;
+    gap: 28px; margin-bottom: 20px;
+  }
+  .section-head h2 { font-size: 25px; font-weight: 800; letter-spacing: -.03em; }
+  .section-head p { max-width: 520px; margin-top: 6px; color: var(--muted); font-size: 13px; line-height: 1.65; }
+  .compare-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .bar-card {
+    padding: 16px; border-radius: 24px; cursor: pointer;
+    border: 1px solid var(--line); background: var(--surface);
+    transition: border-color .18s ease, box-shadow .18s ease, transform .18s ease;
+  }
+  .bar-card:hover { transform: translateY(-1px); border-color: var(--faint); }
+  .bar-card:focus-visible { outline: 2px solid var(--jade); outline-offset: 2px; }
+  .bar-card.active {
+    border-color: var(--jade);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--jade) 13%, transparent);
+  }
+  .bar-card-top { display: flex; align-items: center; gap: 8px; }
+  .bar-letter {
+    display: grid; place-items: center; width: 25px; height: 25px; flex: none;
+    border-radius: 50%; background: var(--jade-container); color: var(--jade-deep);
+    font-size: 11px; font-weight: 800;
+  }
+  .bar-name { font-size: 14px; font-weight: 750; letter-spacing: -.01em; }
+  .bar-note { margin-left: auto; color: var(--faint); font-size: 10.5px; font-weight: 550; }
+  .bar-card .rec-badge {
+    padding: 2px 6px; border-radius: 999px; background: var(--jade);
+    color: var(--on-jade); font-size: 9px; font-weight: 800;
+  }
+  .bar-stage {
+    --bar-scale: 1;
+    position: relative; height: 128px; margin-top: 13px;
+    border-radius: 17px; overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--surface-2);
+  }
+  .photo-strip {
+    position: absolute; inset: 0; display: grid; grid-template-columns: repeat(5, 1fr);
+    gap: 3px;
+  }
+  .photo-strip i { display: block; background-color: var(--surface-2); }
+  body[data-theme="dark"] .photo-strip { filter: brightness(.58) saturate(.82); }
+  .bar-stage .island {
+    z-index: 1; pointer-events: none;
+    transform: scale(var(--bar-scale));
+    transform-origin: center;
+  }
+  .bar-stage .island.pop { animation: none; }
+  .bar-foot {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-top: 10px; color: var(--faint); font-size: 10.5px;
+  }
+  .bar-foot .pick { color: var(--jade); font-weight: 750; }
+  .bar-card.active .bar-foot .pick { color: var(--jade); }
+
+  /* ---------- selection section ---------- */
+  .select-section { margin-top: 74px; }
+  .select-stage {
+    position: relative; height: 256px; margin-top: 18px;
+    border-radius: 26px; overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+    border: 1px solid var(--line);
+    background: var(--surface-2);
+  }
+  .select-stage .photo-strip { grid-template-columns: repeat(4, 1fr); gap: 3px; }
+  .select-stage .photo-strip i:nth-child(2) { filter: brightness(.92); }
+  .select-stage .photo-strip i:nth-child(3) { filter: brightness(.84); }
+  .select-demo {
+    --bar-scale: 1;
+    position: relative; z-index: 2;
+    transform: scale(var(--bar-scale));
+  }
+  .select-demo.large-type .count-chip {
+    min-width: 48px; height: 40px; border-radius: 20px;
+    padding: 0 11px; font-size: 26px;
+  }
+  .select-notes {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px; margin-top: 14px;
+  }
+  .select-note {
+    padding: 13px 14px; border-radius: 14px;
+    border: 1px solid var(--line); background: var(--surface);
+    color: var(--muted); font-size: 11.5px; line-height: 1.6;
+  }
+  .select-note b { display: block; margin-bottom: 3px; color: var(--ink); font-size: 11.5px; font-weight: 750; }
+
+  /* ---------- recommendation ---------- */
+  .recommend {
+    display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 26px;
+    margin-top: 78px; padding: 28px; border-radius: 26px;
+    border: 1px solid var(--line); background: var(--surface);
+  }
+  .rec-label {
+    align-self: start; display: inline-flex; width: 52px; height: 52px;
+    align-items: center; justify-content: center; border-radius: 50%;
+    background: var(--jade-container); color: var(--jade-deep);
+    font-size: 12px; font-weight: 800; letter-spacing: .02em;
+  }
+  .recommend h2 { font-size: 23px; font-weight: 800; letter-spacing: -.03em; }
+  .recommend p { max-width: 760px; margin-top: 9px; color: var(--muted); font-size: 13.5px; line-height: 1.72; }
+  .recommend p + p { margin-top: 7px; }
+  .recommend .muted { color: var(--faint); font-size: 12.5px; }
+  .footer {
+    margin-top: 34px; color: var(--faint); font-size: 11.5px;
+    line-height: 1.7; text-align: center;
+  }
+
+  /* ---------- responsive ---------- */
+  @media (max-width: 980px) {
+    .studio { grid-template-columns: 1fr; gap: 34px; }
+    .phone-wrap { justify-self: center; }
+    .panel { max-width: 640px; justify-self: center; width: 100%; }
+    .compare-grid { grid-template-columns: 1fr; }
+    .section-head { align-items: start; flex-direction: column; gap: 8px; }
+  }
+  @media (max-width: 700px) {
+    .wrap { padding: 30px 16px 64px; }
+    .hero { padding-bottom: 22px; }
+    .hero h1 { font-size: 36px; }
+    .constraints { gap: 6px; }
+    .constraint { padding: 6px 9px; font-size: 10.5px; }
+    .studio { margin-top: 16px; }
+    .phone-wrap { --phone-scale: .86; }
+    .bar-stage { --bar-scale: .86; }
+    .select-demo { --bar-scale: .86; }
+    .select-notes { grid-template-columns: 1fr; }
+    .recommend { grid-template-columns: 1fr; gap: 14px; padding: 22px; }
+    .rec-label { width: 44px; height: 44px; font-size: 11px; }
+    .compare { margin-top: 60px; }
+    .select-section { margin-top: 52px; }
+    .select-stage { height: 220px; }
+    .recommend { margin-top: 54px; }
+    .panel h2 { font-size: 27px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+  }
+</style>
+</head>
+<body data-theme="light">
+<div class="wrap">
+  <header class="hero">
+    <div class="eyebrow">Media Filter · 浮岛细节</div>
+    <h1>把文字拿掉之后，<br><em>选中态</em>决定它<span class="nowrap">好不好看</span>。</h1>
+    <p>
+      四版都保持 312×70dp、35dp 圆角、三个图标等距居中，岛面不再出现任何文字。
+      差别只在选中底和图标状态。点手机里的图标可以看指示块滑动，点右侧方案切换。
+    </p>
+    <div class="constraints" aria-label="共同规格">
+      <span class="constraint"><b>312 × 70dp</b> 外形</span>
+      <span class="constraint"><b>35dp</b> 圆角</span>
+      <span class="constraint"><b>3 × 100dp</b> 等分</span>
+      <span class="constraint"><b>24dp</b> 图标</span>
+      <span class="constraint"><b>0</b> 文字</span>
+    </div>
+  </header>
+
+  <section class="studio" aria-label="方案预览">
+    <div class="phone-wrap">
+      <div class="phone">
+        <div class="screen" id="screen">
+          <div class="statusbar">
+            <span>9:41</span>
+            <span class="status-right">
+              <span class="signal" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+              <svg class="wifi" viewBox="0 0 16 12" aria-hidden="true">
+                <path d="M1.2 4.2a10 10 0 0 1 13.6 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                <path d="M4 6.9a6 6 0 0 1 8 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                <circle cx="8" cy="9.6" r="1.2" fill="currentColor"/>
+              </svg>
+              <span class="battery" aria-hidden="true"><i></i></span>
+            </span>
+          </div>
+          <div class="appbar">
+            <h2>图库</h2>
+            <button class="search" type="button" aria-label="搜索" id="searchBtn"></button>
+          </div>
+          <div class="gallery">
+            <div class="date-row"><h3>今天</h3><span>28 张</span></div>
+            <div class="grid" id="grid1"></div>
+            <div class="date-row second"><h3>12月2日</h3><span>36 张</span></div>
+            <div class="grid" id="grid2"></div>
+          </div>
+          <div class="dock" id="dock"></div>
+          <div class="home-bar"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-kicker">方案 <b id="variantLetter">A</b> · 导航岛</div>
+      <h2 id="variantName">圆点胶囊</h2>
+      <p class="desc" id="variantDesc"></p>
+
+      <div class="switcher" id="variantSwitcher" aria-label="选择方案"></div>
+
+      <div class="controls">
+        <div class="seg" id="modeSeg" aria-label="预览模式">
+          <button type="button" data-mode="nav" class="active">导航岛</button>
+          <button type="button" data-mode="select">多选条</button>
+        </div>
+        <div class="seg" id="themeSeg" aria-label="主题">
+          <button type="button" data-theme-value="light" class="active">浅色</button>
+          <button type="button" data-theme-value="dark">深色</button>
+        </div>
+      </div>
+      <p class="mode-hint">多选条是统一方案，不随 A–D 改变。</p>
+
+      <div class="spec-grid">
+        <div class="spec"><span>选中底</span><b id="specIndicator"></b></div>
+        <div class="spec"><span>图标</span><b id="specIcons"></b></div>
+        <div class="spec"><span>对齐</span><b id="specAlign"></b></div>
+        <div class="spec"><span>材质</span><b id="specMaterial"></b></div>
+      </div>
+
+      <div class="mini-note">
+        <b>任务图标：</b>建议从 <b>TaskAlt</b> 换成 <b>Checklist</b>。选中圆底 + TaskAlt
+        的内圈会叠成双圆；Checklist 更干净，也更像“压缩 / 转码队列”。图标无可见文字，
+        但 contentDescription 和 Tab 语义都保留，长按可以再补 tooltip。
+      </div>
+    </div>
+  </section>
+
+  <section class="compare" aria-label="四版并排对比">
+    <div class="section-head">
+      <div>
+        <h2>四条并排看</h2>
+        <p>实际尺寸 312×70dp。背景是同一张画廊，方便比较选中底的视觉重量；点任意一条切换上方手机。</p>
+      </div>
+    </div>
+    <div class="compare-grid" id="compareGrid"></div>
+  </section>
+
+  <section class="select-section" aria-label="多选条方案">
+    <div class="section-head">
+      <div>
+        <h2>多选条，也顺手去字</h2>
+        <p>只保留关闭、数字胶囊和四个动作图标。数字是唯一字符；动作含义交给图标和 contentDescription。</p>
+      </div>
+      <div class="seg" id="typeSeg" aria-label="字号">
+        <button type="button" data-type="normal" class="active">100% 字号</button>
+        <button type="button" data-type="large">200% 字号</button>
+      </div>
+    </div>
+    <div class="select-stage">
+      <div class="photo-strip" id="selectStrip"></div>
+      <div class="select-demo" id="selectDemo"></div>
+    </div>
+    <div class="select-notes">
+      <div class="select-note"><b>数字胶囊</b>30dp 高、玉色底；已选 12 项时是两位数，200% 字号下胶囊自适应增高，仍不挤压四个动作。</div>
+      <div class="select-note"><b>动作图标</b>相册 / 分享 / 信息 / 删除各 48dp 触控区，删除保持错误色；信息仅在单选时可用。</div>
+      <div class="select-note"><b>若只改导航岛</b>多选条可以维持现状；这版是“整套浮岛都去字”的版本，等你定。</div>
+    </div>
+  </section>
+
+  <section class="recommend">
+    <div class="rec-label">建议</div>
+    <div>
+      <h2>A 圆点最稳，D 圆角方更有性格。</h2>
+      <p>
+        A 的选中底只有 48dp，去字后的 312dp 岛不会显得空；圆形和 70dp 高的胶囊是同一种语言，
+        视觉重心也最稳。D 是同一套几何的圆角方变体，想要多一点性格可以选 D。
+      </p>
+      <p>
+        B 最接近现在的分段感，但 88dp 的选中块在没有文字后会显得偏大；C 最通透，
+        在浅色照片上选中状态稍弱。我的默认推荐是 <b>A</b>。
+      </p>
+      <p class="muted">回复 A / B / C / D 就行；也可以组合，比如“A + 多选条去字”。选定后我再落到 Compose，并在真机上按 100% / 200% 字体验收。</p>
+    </div>
+  </section>
+
+  <div class="footer">按真机 360dp 宽、实际色值绘制 · 指示块在真机上会跟随 Pager 连续平移，这里点击看的是落点弹性</div>
+</div>
+
+<script>
+  const ICONS = {
+    photoLibraryOutlined: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20 4v12H8V4h12m0-2H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-8.5 9.67 1.69 2.26 2.48-3.1L19 15H9zM2 6v14c0 1.1.9 2 2 2h14v-2H4V6H2z"/></svg>`,
+    photoLibraryFilled: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M22 16V4c0-1.1-.9-2-2-2H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2zm-11-4 2.03 2.71L16 11l4 5H8l3-4zM2 6v14c0 1.1.9 2 2 2h14v-2H4V6H2z"/></svg>`,
+    autoAwesome: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z"/></svg>`,
+    checklist: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M22 7h-9v2h9V7zm0 8h-9v2h9v-2zM5.54 11 2 7.46l1.41-1.41 2.12 2.12 4.24-4.24 1.41 1.41L5.54 11zm0 8L2 15.46l1.41-1.41 2.12 2.12 4.24-4.24 1.41 1.41L5.54 19z"/></svg>`,
+    close: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>`,
+    libraryAdd: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-1 9h-3v3h-2v-3h-3V9h3V6h2v3h3v2z"/></svg>`,
+    share: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92 1.61 0 2.92-1.31 2.92-2.92s-1.31-2.92-2.92-2.92z"/></svg>`,
+    info: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>`,
+    delete: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>`,
+    search: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>`,
+    check: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>`,
+  };
+
+  const ITEMS = [
+    { label: "图库", outlined: "photoLibraryOutlined", filled: "photoLibraryFilled" },
+    { label: "智能相册", outlined: "autoAwesome", filled: "autoAwesome" },
+    { label: "任务", outlined: "checklist", filled: "checklist" },
+  ];
+
+  const PHOTOS = [
+    `radial-gradient(circle at 72% 20%, rgba(255,255,255,.52), transparent 31%), linear-gradient(155deg, #A9C9B7 0%, #5F8E7A 55%, #315648 100%)`,
+    `radial-gradient(circle at 30% 25%, rgba(255,255,255,.46), transparent 32%), linear-gradient(150deg, #D8C6A8 0%, #A57B5C 55%, #634637 100%)`,
+    `radial-gradient(circle at 75% 30%, rgba(255,255,255,.42), transparent 30%), linear-gradient(145deg, #A9BBD6 0%, #617FA6 55%, #344B6B 100%)`,
+    `radial-gradient(circle at 40% 20%, rgba(255,255,255,.5), transparent 30%), linear-gradient(150deg, #D8B5A9 0%, #A66E66 55%, #6A403E 100%)`,
+    `radial-gradient(circle at 68% 24%, rgba(255,255,255,.44), transparent 30%), linear-gradient(155deg, #C7D3A6 0%, #7E985F 55%, #4A6039 100%)`,
+    `radial-gradient(circle at 28% 18%, rgba(255,255,255,.48), transparent 31%), linear-gradient(145deg, #B7C3C8 0%, #74868E 55%, #46555C 100%)`,
+    `radial-gradient(circle at 76% 26%, rgba(255,255,255,.46), transparent 30%), linear-gradient(150deg, #D9B7C6 0%, #A86F86 55%, #694454 100%)`,
+    `radial-gradient(circle at 36% 22%, rgba(255,255,255,.5), transparent 30%), linear-gradient(155deg, #C9B7D8 0%, #8A73A5 55%, #554565 100%)`,
+    `radial-gradient(circle at 70% 18%, rgba(255,255,255,.48), transparent 31%), linear-gradient(145deg, #B9D2C9 0%, #739A8C 55%, #436055 100%)`,
+    `radial-gradient(circle at 24% 28%, rgba(255,255,255,.44), transparent 30%), linear-gradient(150deg, #D6C2A4 0%, #9C7A54 55%, #5C472F 100%)`,
+    `radial-gradient(circle at 74% 22%, rgba(255,255,255,.46), transparent 30%), linear-gradient(155deg, #AEBFCE 0%, #6D8296 55%, #414F5F 100%)`,
+    `radial-gradient(circle at 32% 20%, rgba(255,255,255,.5), transparent 31%), linear-gradient(145deg, #D2C7B5 0%, #94866F 55%, #584C3B 100%)`,
+  ];
+
+  const VARIANTS = {
+    A: {
+      name: "圆点",
+      full: "圆点胶囊",
+      short: "48dp 圆形选中底",
+      demoPage: 0,
+      desc: "选中底缩到 48dp 圆形，视觉重量收在图标周围。312dp 的岛不会空，三个图标的重心也最稳。",
+      indicator: "48dp 圆形",
+      icons: "24dp · 实心选中",
+      align: "圆心对齐 56 / 156 / 256",
+      material: "无描边，轻阴影",
+    },
+    B: {
+      name: "分段",
+      full: "分段胶囊",
+      short: "88×46dp 分段块",
+      demoPage: 1,
+      desc: "选中块 88×46dp，接近三等分。状态最明确，也最像现在的分段；去掉文字后仍保留分页感。",
+      indicator: "88 × 46dp 分段",
+      icons: "24dp · 实心选中",
+      align: "三段等分，块内 6dp 留白",
+      material: "最接近现在的分段感",
+    },
+    C: {
+      name: "下划",
+      full: "极简下划",
+      short: "16×3dp 短横",
+      demoPage: 2,
+      desc: "不铺选中底，选中图标转玉色，下方 16×3dp 短横跟页面滑动。最轻，照片内容最不受打扰；浅色图上状态稍弱。",
+      indicator: "16 × 3dp 下划",
+      icons: "24dp · 玉色高亮",
+      align: "图标上移 3dp，短线居中",
+      material: "无选中底，最通透",
+    },
+    D: {
+      name: "圆角方",
+      full: "圆角方胶囊",
+      short: "48dp 圆角方",
+      demoPage: 1,
+      desc: "同样的 48dp 选中底，改成 16dp 半径的圆角方。比圆形多一点性格，和相册缩略图的圆角更接近。",
+      indicator: "48dp 圆角方",
+      icons: "24dp · 实心选中",
+      align: "圆心对齐 56 / 156 / 256",
+      material: "16dp 半径，和缩略图同语言",
+    },
+  };
+
+  const state = { variant: "A", page: 0, mode: "nav", theme: "light", type: "normal" };
+
+  function navIsland(variant, page, interactive, pop) {
+    const slots = ITEMS.map((item, i) => {
+      const active = i === page;
+      const inner = `<span class="icon-stack">
+          <span class="ico outlined">${ICONS[item.outlined]}</span>
+          <span class="ico filled">${ICONS[item.filled]}</span>
+        </span>`;
+      if (interactive) {
+        return `<button type="button" class="slot${active ? " active" : ""}" data-page="${i}"
+          role="tab" aria-selected="${active}" aria-label="${item.label}" title="${item.label}">${inner}</button>`;
+      }
+      return `<span class="slot${active ? " active" : ""}">${inner}</span>`;
+    }).join("");
+
+    const shell = interactive
+      ? `role="tablist" aria-label="主导航"`
+      : `aria-hidden="true"`;
+    return `<div class="island v-${variant.toLowerCase()}${pop ? " pop" : ""}" style="--page:${page}" ${shell}>
+      <div class="island-inner">
+        <div class="indicator"></div>
+        ${slots}
+      </div>
+    </div>`;
+  }
+
+  function selectionBar(count, pop) {
+    return `<div class="island selectbar${pop ? " pop" : ""}" role="toolbar" aria-label="已选 ${count} 项">
+      <button class="sb-close" type="button" aria-label="退出选择">${ICONS.close}</button>
+      <span class="count-chip" aria-label="已选 ${count} 项">${count}</span>
+      <span class="spacer"></span>
+      <button class="sb-action" type="button" aria-label="添加到相册">${ICONS.libraryAdd}</button>
+      <button class="sb-action" type="button" aria-label="分享">${ICONS.share}</button>
+      <button class="sb-action disabled" type="button" aria-label="信息" disabled>${ICONS.info}</button>
+      <button class="sb-action delete" type="button" aria-label="删除">${ICONS.delete}</button>
+    </div>`;
+  }
+
+  function photoStrip(seed, count = 5) {
+    let out = "";
+    for (let i = 0; i < count; i += 1) {
+      out += `<i style="background:${PHOTOS[(seed * 3 + i) % PHOTOS.length]}"></i>`;
+    }
+    return out;
+  }
+
+  function buildGallery() {
+    document.querySelectorAll(".grid").forEach((grid, gridIndex) => {
+      let html = "";
+      for (let i = 0; i < 9; i += 1) {
+        const index = gridIndex * 9 + i;
+        const selected = [1, 4, 5].includes(index);
+        const video = index === 7;
+        html += `<div class="tile${selected ? " selected" : ""}${video ? " video" : ""}"
+          style="background:${PHOTOS[index % PHOTOS.length]}">
+          <span class="check">${ICONS.check}</span>
+        </div>`;
+      }
+      grid.innerHTML = html;
+    });
+  }
+
+  function buildBarCards() {
+    const grid = document.getElementById("compareGrid");
+    grid.innerHTML = Object.keys(VARIANTS).map((key, index) => {
+      const v = VARIANTS[key];
+      const active = key === state.variant;
+      return `<div class="bar-card${active ? " active" : ""}" data-variant="${key}"
+        role="button" tabindex="0" aria-pressed="${active}" aria-label="选用方案 ${key} ${v.full}">
+        <div class="bar-card-top">
+          <span class="bar-letter">${key}</span>
+          <span class="bar-name">${v.name}</span>
+          ${key === "A" ? `<span class="rec-badge">推荐</span>` : ""}
+          <span class="bar-note">${v.short}</span>
+        </div>
+        <div class="bar-stage">
+          <div class="photo-strip">${photoStrip(index + 1)}</div>
+          ${navIsland(key, v.demoPage, false, false)}
+        </div>
+        <div class="bar-foot">
+          <span>三等分 100dp · 图标 24dp</span>
+          <span class="pick">${active ? "已选" : "选用 →"}</span>
+        </div>
+      </div>`;
+    }).join("");
+
+    grid.querySelectorAll(".bar-card").forEach((card) => {
+      const select = () => selectVariant(card.dataset.variant);
+      card.addEventListener("click", select);
+      card.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          select();
+        }
+      });
+    });
+  }
+
+  function renderSwitcher() {
+    const switcher = document.getElementById("variantSwitcher");
+    switcher.innerHTML = Object.keys(VARIANTS).map((key) => {
+      const v = VARIANTS[key];
+      const active = key === state.variant;
+      return `<button type="button" class="sw-btn${active ? " active" : ""}" data-variant="${key}">
+        <span class="letter">${key}</span>
+        <span>${v.name}</span>
+        ${key === "A" ? `<span class="rec">推荐</span>` : ""}
+      </button>`;
+    }).join("");
+    switcher.querySelectorAll(".sw-btn").forEach((button) => {
+      button.addEventListener("click", () => selectVariant(button.dataset.variant));
+    });
+  }
+
+  function renderDock() {
+    const dock = document.getElementById("dock");
+    if (state.mode === "nav") {
+      dock.innerHTML = navIsland(state.variant, state.page, true, true);
+      dock.querySelectorAll(".slot").forEach((slot) => {
+        slot.addEventListener("click", () => setPage(Number(slot.dataset.page)));
+      });
+    } else {
+      dock.innerHTML = selectionBar(3, true);
+    }
+  }
+
+  function setPage(page) {
+    state.page = page;
+    const island = document.querySelector("#dock .island");
+    if (!island) return;
+    island.style.setProperty("--page", String(page));
+    island.querySelectorAll(".slot").forEach((slot, index) => {
+      const active = index === page;
+      slot.classList.toggle("active", active);
+      slot.setAttribute("aria-selected", String(active));
+    });
+  }
+
+  function renderSelectionDemo() {
+    const demo = document.getElementById("selectDemo");
+    demo.innerHTML = selectionBar(12, false);
+    demo.classList.toggle("large-type", state.type === "large");
+  }
+
+  function updatePanel() {
+    const v = VARIANTS[state.variant];
+    document.getElementById("variantLetter").textContent = state.variant;
+    document.getElementById("variantName").textContent = v.full;
+    document.getElementById("variantDesc").textContent = v.desc;
+    document.getElementById("specIndicator").textContent = v.indicator;
+    document.getElementById("specIcons").textContent = v.icons;
+    document.getElementById("specAlign").textContent = v.align;
+    document.getElementById("specMaterial").textContent = v.material;
+
+    document.querySelectorAll(".sw-btn").forEach((button) => {
+      button.classList.toggle("active", button.dataset.variant === state.variant);
+    });
+    document.querySelectorAll(".bar-card").forEach((card) => {
+      const active = card.dataset.variant === state.variant;
+      card.classList.toggle("active", active);
+      card.setAttribute("aria-pressed", String(active));
+      const pick = card.querySelector(".pick");
+      if (pick) pick.textContent = active ? "已选" : "选用 →";
+    });
+  }
+
+  function selectVariant(variant) {
+    if (!VARIANTS[variant]) return;
+    state.variant = variant;
+    renderDock();
+    updatePanel();
+  }
+
+  function updateMode() {
+    const selecting = state.mode === "select";
+    document.getElementById("screen").classList.toggle("selecting", selecting);
+    document.querySelectorAll("#modeSeg button").forEach((button) => {
+      button.classList.toggle("active", button.dataset.mode === state.mode);
+    });
+    renderDock();
+  }
+
+  function updateTheme() {
+    document.body.dataset.theme = state.theme;
+    document.querySelectorAll("#themeSeg button").forEach((button) => {
+      button.classList.toggle("active", button.dataset.themeValue === state.theme);
+    });
+  }
+
+  function updateType() {
+    document.querySelectorAll("#typeSeg button").forEach((button) => {
+      button.classList.toggle("active", button.dataset.type === state.type);
+    });
+    renderSelectionDemo();
+  }
+
+  document.getElementById("searchBtn").innerHTML = ICONS.search;
+
+  buildGallery();
+  renderSwitcher();
+  renderDock();
+  renderSelectionDemo();
+  buildBarCards();
+  updatePanel();
+
+  document.querySelectorAll("#modeSeg button").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.mode = button.dataset.mode;
+      updateMode();
+    });
+  });
+  document.querySelectorAll("#themeSeg button").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.theme = button.dataset.themeValue;
+      updateTheme();
+    });
+  });
+  document.querySelectorAll("#typeSeg button").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.type = button.dataset.type;
+      updateType();
+    });
+  });
+
+  const selectStrip = document.getElementById("selectStrip");
+  selectStrip.innerHTML = photoStrip(4, 4);
+</script>
+</body>
+</html>

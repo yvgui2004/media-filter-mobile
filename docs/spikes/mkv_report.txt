@@ -1,0 +1,41 @@
+MKV 输入路由（5 个内置样本，1280×720 / 5 s）
+
+=== mkv_h264.mkv（H.264 + AAC）
+输入：H.264 + AAC，724 KB
+Media3 直读：完成：724 KB → 730 KB（100%），285 ms；输出 H.264 + AAC
+FFmpeg -c copy：成功 724 KB → 728 KB（28 ms）
+  转封装输出：H.264 + AAC，728 KB
+转封装后 Media3：完成：728 KB → 729 KB（100%），242 ms；输出 H.264 + AAC
+
+=== mkv_hevc.mkv（HEVC + AAC）
+输入：HEVC + AAC，500 KB
+Media3 直读：完成：500 KB → 2 MB（458%），508 ms；输出 AAC + H.264
+FFmpeg -c copy：成功 500 KB → 504 KB（10 ms）
+  转封装输出：HEVC + AAC，504 KB
+转封装后 Media3：完成：504 KB → 2 MB（454%），472 ms；输出 AAC + H.264
+
+=== mkv_vp9.mkv（VP9 + Opus）
+输入：VP9 + Opus，496 KB
+Media3 直读：完成：496 KB → 2 MB（471%），724 ms；输出 AAC + H.264
+FFmpeg -c copy：成功 496 KB → 498 KB（11 ms）
+  转封装输出：VP9 + Opus，498 KB
+转封装后 Media3：完成：498 KB → 2 MB（469%），678 ms；输出 AAC + H.264
+
+=== mkv_pcm.mkv（H.264 + PCM）
+输入：H.264 + audio/raw，1134 KB
+Media3 直读：完成：1 MB → 750 KB（66%），655 ms；输出 H.264 + AAC
+FFmpeg -c copy：成功 1134 KB → 1137 KB（15 ms）
+  转封装输出：H.264 + audio/raw，1137 KB
+转封装后 Media3：完成：1 MB → 668 KB（58%），40 ms；输出 H.264 ⚠️ 缺音轨，静默降级不可接受
+
+=== mkv_ffv1.mkv（FFV1 + PCM（应报错））
+输入：audio/raw，1770 KB
+Media3 直读：完成：1 MB → 51 KB（2%），299 ms；输出 AAC ⚠️ 缺视频轨，静默降级不可接受
+FFmpeg -c copy：失败：[aost#0:1/copy @ 0xb400007053c19530] Error initializing output stream: / Stream mapping:
+转封装后 Media3：跳过（无有效容器）
+
+结论：
+1. Media3 直读 MKV 可用（H.264 / HEVC / VP9 + AAC / Opus / PCM）。
+2. FFmpeg -c copy 转封装很快，但只证明容器可写，不证明可播放。
+3. 导出后必须核对轨道：缺视频或音频即判失败，禁止静默降级。
+4. 编码不受支持时（如 FFV1）直接拒绝，不生成音频-only 文件。

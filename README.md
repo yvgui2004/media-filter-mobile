@@ -1,0 +1,96 @@
+# Media Filter Mobile
+
+[![CI](https://github.com/yvgui2004/media-filter-mobile/actions/workflows/ci.yml/badge.svg)](https://github.com/yvgui2004/media-filter-mobile/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/yvgui2004/media-filter-mobile)](LICENSE)
+
+Android 端的「相册内容搜索 + 智能相册 + 找到就处理」。Sprint 0 技术验证已完成，v0.1 阶段 A（Room + 增量 MediaStore 同步 + 3 列图库首屏）、阶段 B（本地打标 worker）与阶段 C（搜索、筛选、智能相册）已在真机验收通过；0.1.1 补齐悬浮岛导航、全屏查看器、长按多选整理与重复图片相册；0.1.2 让悬浮岛真正浮在内容上，并加入长按拖动多选与 Q 弹切换。阶段 D/E 的任务中心、批量处理与云端标签设置目前是纯界面演示，不执行真实压缩或上传。仓库主入口已切到图库，Sprint 0 的 spike harness 保留在 `app/src/main/java/com/yvgui/mediafilter/spike/` 供回归。
+
+## 界面
+
+<p align="center">
+  <img src="docs/screenshots/task-center.png" width="220" alt="任务中心">
+  <img src="docs/screenshots/batch-sheet.png" width="220" alt="批量压缩参数">
+  <img src="docs/screenshots/upload-confirm.png" width="220" alt="上传前确认">
+</p>
+<p align="center">
+  <img src="docs/screenshots/cloud-settings.png" width="220" alt="云端设置">
+  <img src="docs/screenshots/task-center-dark.png" width="220" alt="任务中心（深色）">
+  <br>
+  <sub>阶段 D/E 为界面演示，其中进度、体积与云端数据均为示例，不执行真实处理或上传。截图来自 MuMu 模拟器（1260 × 2800）。</sub>
+</p>
+
+## 文档
+
+- 设计文档：[`docs/DESIGN.md`](docs/DESIGN.md)
+- v0.1 设计稿：[`docs/V0.1-DESIGN.md`](docs/V0.1-DESIGN.md)（低保真：[`docs/v0.1-design.html`](docs/v0.1-design.html)）
+- 阶段 A 实现与实测：[`docs/STAGE-A.md`](docs/STAGE-A.md)
+- 阶段 B 实现与实测：[`docs/STAGE-B.md`](docs/STAGE-B.md)
+- 阶段 C 实现与实测：[`docs/STAGE-C.md`](docs/STAGE-C.md)
+- 0.1.1 交互与整理：[`docs/FEATURES-0.1.1.md`](docs/FEATURES-0.1.1.md)
+- 0.1.2 悬浮岛浮层与拖动多选：[`docs/FEATURES-0.1.2.md`](docs/FEATURES-0.1.2.md)
+- Sprint 0 实测：[`docs/SPRINT0.md`](docs/SPRINT0.md)
+- 隐私说明：[`PRIVACY.md`](PRIVACY.md)
+
+## 环境要求
+
+- JDK 17（`JAVA_HOME` 指向 JDK 17；本机为 `C:\src\jdk17`）
+- Android SDK Platform 35、Build-Tools 34+
+- Android 设备或模拟器（minSdk 26）
+
+## 构建
+
+```bash
+JAVA_HOME=C:/src/jdk17 ./gradlew :app:assembleDebug
+```
+
+产物：`app/build/outputs/apk/debug/app-debug.apk`
+
+## 安装
+
+真机（arm64）：
+
+```bash
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+MuMu 等 x86 模拟器需要强制 32 位 ABI，因为 MediaPipe 0.10.14 没有 x86_64 原生库：
+
+```bash
+adb install -r --abi x86 app/build/outputs/apk/debug/app-debug.apk
+```
+
+启动后授权相册，即可看到按日分组的图库首屏。需要回归 Sprint 0 验证项时，临时把 `MainActivity` 的内容切到 `SpikeApp()`；当前主入口是 `MediaFilterApp()`。
+
+## 当前状态
+
+| 验证项 | 状态 |
+|---|---|
+| **阶段 A：索引 + 图库首屏** | ✅ 15,510 条首扫 1.0–1.2 s；无变化重启 0 写入；新增/删除 0.44 s；3 列按日分组；下拉刷新；深色模式；lint 通过 |
+| **阶段 B：本地打标 worker** | ✅ 2 worker、640 解码、视频 2–3 帧投票；断点续跑、暂停/继续、3 次退避重试；约 16–17 条/s（1 万条约 10 min）；15,506 完成 / 4 失败；lint 通过 |
+| **阶段 C：搜索 + 筛选 + 智能相册** | ✅ 文本/标签/类型组合筛选；任一/全部；最近搜索；保存为智能相册；9 个系统推荐相册实时计数 + 封面；置顶/重命名/删除；搜索 19 样本 39–85 ms（P95 ≤ 85 ms）；迁移保留 15,510 素材；lint 通过 |
+| **0.1.1：悬浮岛 / 查看器 / 多选整理 / 重复图片** | ✅ 整页 Pager + 连续平移指示；SaveableStateHolder 保留一级页面状态；图片缩放与视频播放查看器；长按多选、手动相册（schema v4）、信息面板、系统删除确认；pHash 重复分组（≤8 汉明、≥3 张、±3% 长宽比）真机 120 组 / 562 张；迁移保留 15,511 素材；32 项单测与 lint 通过 |
+| **0.1.2：悬浮岛浮层 / Q 弹切换 / 拖动多选** | ✅ 岛与选择条改为内容之上的浮层，照片从岛两侧与下方滚过；148dp 底部滚动余量；两浮层统一 312×70dp 胶囊（35dp 圆角）；弹簧缩放+滑入的进出场；长按后拖动多选/反选、72dp 边缘自动滚动，覆盖图库/搜索/筛选相册/手动相册/重复图片；普通滑动仍滚动；真机验证拖动、反选、跨屏自动滚动；lint 与 32 项单测通过；后续补充无文字下划线悬浮岛、图片/视频默认相册、重复图片快捷删除（保留每组最高清一张）；再加主页日期滚动条、所有媒体页日期分组与拍摄/添加/修改/大小排序（Room v5 存 date_added_ms），并把左右滑的 Pager 重组与邻页组合开销消掉；多选条改为纯图标五等分、左右对称，拖动日期滚动条时导航岛按同款进出场动画收起，避免遮住底部日期；智能相册页补上系统导航条 inset；多选条改为「打开方式·相册·信息·删除·分享」纯图标五等分，前四个按钮以自身为原点吸出二级岛、选择后吸回；二级岛打开方式面板改为固定高度骨架 + 淡入、信息标签展开动画，淡入与缩放分离，消除点开闪烁 |
+| **阶段 D/E：任务中心 + 云端设置（仅界面）** | ✅ 任务中心（识别 / 压缩 / 转封装 / 待确认 / 完成 / 失败）、批量压缩与转封装参数弹层、云端设置（模式、端点、模型、掩码 Key、测试连接、自定义标签）、上传前确认；演示数据不落库、不发请求；36 项单测与 lint 通过；真机不在线，在 MuMu 模拟器完成验收 |
+| MediaStore 索引 | ✅ 真机（15,065 图 / 447 视频，26 ms） |
+| 平台抽帧 | ✅ 真机（50/50 帧） |
+| EfficientDet-Lite0 检测 | ✅ 真机（28.7 ms/张，8 类映射已验证） |
+| 8 类召回对比 | ✅ 100 张 COCO：宏召回 0.822 vs YOLOv8n 0.847（-2.5 pp），通过 |
+| dog/cat 扩样复核 | ✅ 260 张：dog 0.76 vs 0.77，cat 0.79 vs 0.86，宏召回 -3.7 pp |
+| 全量打标压测 | ✅ 10,446 条 10.07 min；1 万张照片折算 7.7 min；温度 34.4°C，无热节流 |
+| Media3 720p 压缩 | ✅ 真机（22 MB → 14 MB，2.3 s） |
+| Media3 MOV / HEVC → H.264 | ✅ 真机 |
+| FFmpeg 转封装 | ✅ 真机（`-c copy`） |
+| FFmpeg H.264 编码 | ❌ Free tier 无编码器，编码统一走 Media3 |
+| MKV 输入路由 | ✅ 5 样本：Media3 直读可用（0.29–0.72 s）；FFmpeg 转封装 10–28 ms；需输出轨道校验 |
+
+## 技术栈
+
+Kotlin 2.0 · Jetpack Compose · Room 2.6 · Coil 2.7 · Media3 Transformer · MediaPipe Tasks · FFmpegKitNext（arm64）
+
+## 隐私
+
+App 当前没有声明 `INTERNET` 权限，索引、识别、搜索与筛选全部在本机完成；云端识别只有界面演示，没有上传逻辑。详见 [`PRIVACY.md`](PRIVACY.md)。
+
+## 许可
+
+应用代码采用 [MIT License](LICENSE)。第三方组件各自适用其许可：FFmpegKitNext 为 LGPL-3.0，MediaPipe 模型为 Apache-2.0。上架前补齐 `THIRD_PARTY_NOTICES`。

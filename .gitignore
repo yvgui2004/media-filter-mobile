@@ -1,0 +1,26 @@
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+*.apk
+*.aab
+captures/
+
+# 本地测试素材、基准数据与原始截图不入库
+testmedia/
+bench-data/
+.demo_shots/
+
+# 发布签名只留本机
+*.jks
+*.keystore
+key.properties
+
+# 杂项
+*.log
+*.pyc
+__pycache__/

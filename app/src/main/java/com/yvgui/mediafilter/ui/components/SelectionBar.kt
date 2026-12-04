@@ -1,0 +1,115 @@
+package com.yvgui.mediafilter.ui.components
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.LibraryAdd
+import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+
+/**
+ * Multi-select bar. Icon-only and symmetric, five equal cells:
+ * open with · add to album · info · delete · share. Exiting selection is done with the
+ * system back gesture or by deselecting the last item.
+ *
+ * The first four actions open the secondary island; share goes straight to the system
+ * share sheet.
+ */
+@Composable
+fun SelectionBar(
+    count: Int,
+    onOpenWith: () -> Unit,
+    onAddToAlbum: () -> Unit,
+    onInfo: () -> Unit,
+    onDelete: () -> Unit,
+    onShare: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .width(FloatingBarWidth)
+            .height(FloatingBarHeight)
+            .semantics { contentDescription = "已选 $count 项" },
+        shape = FloatingBarShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 3.dp,
+        shadowElevation = 8.dp,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BarAction(
+                icon = Icons.Outlined.OpenInNew,
+                label = "用其他应用打开",
+                onClick = onOpenWith,
+                enabled = count == 1,
+            )
+            BarAction(Icons.Outlined.LibraryAdd, "添加到相册", onClick = onAddToAlbum)
+            BarAction(
+                Icons.Outlined.Info,
+                "信息",
+                onClick = onInfo,
+                enabled = count == 1,
+            )
+            BarAction(
+                Icons.Outlined.DeleteOutline,
+                "删除",
+                onClick = onDelete,
+                tint = MaterialTheme.colorScheme.error,
+            )
+            BarAction(Icons.Outlined.Share, "分享", onClick = onShare)
+        }
+    }
+}
+
+@Composable
+private fun RowScope.BarAction(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+) {
+    Box(
+        modifier = Modifier
+            .weight(1f)
+            .fillMaxHeight()
+            .alpha(if (enabled) 1f else 0.38f),
+        contentAlignment = Alignment.Center,
+    ) {
+        IconButton(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = Modifier.size(48.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = tint,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+    }
+}

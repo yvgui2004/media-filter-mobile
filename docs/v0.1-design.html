@@ -1,0 +1,833 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Media Filter v0.1</title>
+<style>
+  :root{
+    --bg:#f3f2ee; --paper:#fbfaf7; --card:#ffffff; --ink:#161917;
+    --muted:#5c625e; --faint:#8a908b; --line:#dcded8;
+    --jade:#2e6f5e; --jade-soft:#d9ece6; --jade-deep:#0f3d33;
+    --error:#b3261e; --error-soft:#f7e4e1;
+    --shadow:0 18px 60px rgba(20,30,25,.10);
+    --r-card:18px; --r-phone:42px;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased;line-height:1.5;
+    font-variant-numeric:tabular-nums;text-rendering:optimizeLegibility}
+  .wrap{max-width:1440px;margin:0 auto;padding:0 6vw}
+  .hero{padding:72px 0 48px;background:radial-gradient(60% 70% at 92% -10%,rgba(46,111,94,.09),transparent 62%)}
+  .eyebrow{font-size:12px;letter-spacing:.18em;color:var(--jade);font-weight:600;text-transform:uppercase}
+  h1{font-size:clamp(48px,7vw,92px);line-height:1.02;letter-spacing:-.045em;margin:14px 0 18px;font-weight:650}
+  h1,h2{text-wrap:balance}
+  .lead{font-size:18px;line-height:1.7;max-width:760px;color:var(--muted)}
+  .meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:26px}
+  .pill{border:1px solid var(--line);background:var(--paper);padding:6px 12px;border-radius:999px;font-size:12px;color:var(--muted)}
+  .pill b{color:var(--ink);font-weight:600}
+  .toc{position:sticky;top:0;z-index:30;display:flex;gap:20px;overflow:auto;padding:11px 0;
+    margin:0 -6vw;padding-left:6vw;padding-right:6vw;
+    background:rgba(243,242,238,.88);backdrop-filter:blur(14px);border-bottom:1px solid var(--line);
+    scrollbar-width:none}
+  .toc::-webkit-scrollbar{display:none}
+  .toc a{font-size:11px;color:var(--muted);text-decoration:none;white-space:nowrap;letter-spacing:.02em}
+  .toc a:hover{color:var(--jade-deep)}
+  .toc a:first-child{color:var(--ink);font-weight:650}
+  section{padding:54px 0;scroll-margin-top:60px}
+  .section-head{display:flex;align-items:baseline;gap:16px;border-top:1px solid var(--line);padding-top:22px;margin-bottom:26px}
+  .section-head .num{font-size:11px;color:var(--jade);letter-spacing:.14em;font-weight:600}
+  h2{font-size:clamp(26px,3vw,38px);letter-spacing:-.025em;margin:0;font-weight:620}
+  .section-head p{margin:0 0 0 auto;color:var(--muted);font-size:13px;max-width:420px;text-align:right}
+  h3{font-size:18px;letter-spacing:-.01em;margin:0 0 8px}
+  p{margin:0 0 10px;text-wrap:pretty}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}
+  .card{background:var(--paper);border:1px solid var(--line);border-radius:var(--r-card);padding:20px}
+  .card .k{font-size:11px;letter-spacing:.14em;color:var(--jade);font-weight:600;margin-bottom:10px}
+  .card p{font-size:13px;color:var(--muted);line-height:1.65;margin:0}
+  .card p b{color:var(--ink);font-weight:600}
+  .quiet{color:var(--muted);font-size:13px}
+  .screen-notes{max-width:340px;font-size:11px;line-height:1.7;color:var(--muted);text-wrap:pretty}
+  .chev{color:#b3b8b1;font-size:11px;margin-left:1px}
+  .dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--jade);margin-right:5px;vertical-align:1px}
+  /* tokens */
+  .token-grid{display:grid;grid-template-columns:1.1fr .9fr;gap:20px}
+  .swatches{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+  .sw{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--card)}
+  .sw i{display:block;height:52px}
+  .sw div{padding:8px 9px;font-size:10px;line-height:1.45}
+  .sw b{display:block;font-size:11px}
+  .sw span{color:var(--faint);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:9px}
+  .dark-strip{background:#101413;color:#e1e3e1;border-radius:18px;padding:18px;margin-top:14px}
+  .dark-strip .sw{background:#171b1a;border-color:#2c322f;color:#e1e3e1}
+  .dark-strip .sw span{color:#8f9a94}
+  .type-scale{display:flex;flex-direction:column;gap:12px}
+  .type-row{display:flex;align-items:baseline;gap:14px;border-bottom:1px solid var(--line);padding-bottom:10px}
+  .type-row .sample{flex:1}
+  .type-row .label{font-size:10px;color:var(--faint);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap}
+  .d1{font-size:32px;line-height:1.25;letter-spacing:-.03em;font-weight:650}
+  .t1{font-size:22px;line-height:1.3;letter-spacing:-.02em;font-weight:600}
+  .b1{font-size:15px;line-height:1.6}
+  .l1{font-size:12px;line-height:1.4;letter-spacing:.02em;color:var(--muted)}
+  .spec-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:14px}
+  .spec{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+  .spec b{display:block;font-size:11px;letter-spacing:.1em;color:var(--jade);margin-bottom:6px}
+  .spec span{font-size:12px;color:var(--muted);line-height:1.55}
+  /* IA */
+  .ia{background:var(--paper);border:1px solid var(--line);border-radius:20px;padding:22px;overflow:auto}
+  .ia-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0}
+  .node{background:var(--card);border:1px solid #cfd3cc;border-radius:10px;padding:8px 12px;font-size:12px;font-weight:600;white-space:nowrap}
+  .node.root{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .node.soft{background:var(--jade-soft);border-color:#b9d8ce;color:var(--jade-deep)}
+  .node.modal{border-style:dashed;font-weight:500;color:var(--muted)}
+  .arrow{color:var(--faint);font-size:13px}
+  .ia-label{font-size:10px;color:var(--faint);letter-spacing:.1em;width:100%;margin-top:14px}
+  /* phones */
+  .screens{display:grid;grid-template-columns:repeat(auto-fit,minmax(350px,1fr));gap:44px 28px;align-items:start}
+  .screen{display:flex;flex-direction:column;align-items:center;gap:14px}
+  .screen-head{width:100%;max-width:340px;display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+  .screen-head b{font-size:14px;letter-spacing:-.01em}
+  .screen-head span{font-size:10px;color:var(--faint);letter-spacing:.08em}
+  .phone{width:340px;height:710px;border:7px solid #191b19;border-radius:var(--r-phone);
+    background:#fbfaf7;overflow:hidden;position:relative;box-shadow:var(--shadow);display:flex;flex-direction:column;flex:none}
+  .statusbar{height:26px;flex:none;display:flex;justify-content:space-between;align-items:center;padding:0 18px;font-size:9px;font-weight:650}
+  .statusbar .sig{letter-spacing:1px;font-size:8px;color:#3a3f3c}
+  .appbar{flex:none;display:flex;align-items:center;justify-content:space-between;padding:4px 15px 8px;gap:8px}
+  .appbar h3{font-size:23px;margin:0;letter-spacing:-.03em;font-weight:650}
+  .appbar .sub{font-size:9px;color:var(--muted);margin-top:2px}
+  .appbar .actions{display:flex;gap:2px}
+  .iconbtn{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;color:var(--ink);flex:none}
+  .icon{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .icon.sm{width:14px;height:14px}
+  .banner{margin:0 11px 7px;background:#e7f0ec;border-radius:11px;padding:7px 9px;flex:none}
+  .banner .row{display:flex;justify-content:space-between;align-items:center;font-size:9px}
+  .banner .row b{font-weight:650}
+  .banner .bar{height:3px;background:#cfdfd8;border-radius:99px;margin:5px 0 4px;overflow:hidden}
+  .banner .bar i{display:block;height:100%;width:31%;background:var(--jade);border-radius:99px}
+  .banner .small{font-size:8px;color:var(--muted);display:flex;justify-content:space-between}
+  .banner .small a{color:var(--jade-deep);font-weight:600}
+  .chips{display:flex;gap:6px;padding:0 11px 7px;overflow:hidden;flex:none}
+  .chip{font-size:9px;padding:4px 9px;border-radius:999px;border:1px solid var(--line);white-space:nowrap;color:#3d423f;background:transparent}
+  .chip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .chip.jade{background:var(--jade-soft);border-color:#c3ddd5;color:var(--jade-deep);font-weight:600}
+  .date{font-size:9px;font-weight:650;color:var(--muted);padding:7px 13px 5px;letter-spacing:.04em;flex:none}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;padding:0 2px}
+  .gridwrap{flex:1;overflow:hidden;position:relative}
+  .tile{aspect-ratio:1;position:relative;overflow:hidden;background:#d9d8d1}
+  .tile::after{content:"";position:absolute;width:58%;height:58%;border-radius:50%;background:rgba(255,255,255,.20);left:-12%;bottom:-18%}
+  .t1{background:linear-gradient(135deg,#b9c9c0,#6f8c7e)}
+  .t2{background:linear-gradient(135deg,#d9cab6,#a3805f)}
+  .t3{background:linear-gradient(135deg,#c6c8d4,#7e8396)}
+  .t4{background:linear-gradient(135deg,#d8c2bd,#a67770)}
+  .t5{background:linear-gradient(135deg,#c4d2d9,#7f9ba8)}
+  .t6{background:linear-gradient(135deg,#d5cfb9,#9e936f)}
+  .t7{background:linear-gradient(135deg,#c9d1c3,#83927a)}
+  .t8{background:linear-gradient(135deg,#d6c6cf,#9b7c8c)}
+  .t9{background:linear-gradient(135deg,#c2c9c4,#77867f)}
+  .t10{background:linear-gradient(135deg,#dccfbe,#ab8f73)}
+  .t11{background:linear-gradient(135deg,#c8c5d6,#87819d)}
+  .t12{background:linear-gradient(135deg,#cfd7ce,#8a9a88)}
+  .dur{position:absolute;right:4px;bottom:4px;background:rgba(0,0,0,.58);color:#fff;font-size:7px;padding:1px 4px;border-radius:4px;z-index:2;letter-spacing:.02em}
+  .tagdot{position:absolute;left:4px;top:4px;background:rgba(255,255,255,.86);color:#26302b;font-size:6px;padding:1px 4px;border-radius:4px;z-index:2;font-weight:650}
+  .nav{margin-top:auto;flex:none;display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--line);padding:5px 8px 9px;background:rgba(251,250,247,.97)}
+  .navitem{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:8px;color:var(--muted);position:relative;line-height:1.2}
+  .navitem.on{color:var(--jade-deep);font-weight:650}
+  .navitem.on .icon{background:var(--jade-soft);border-radius:999px;padding:3px;box-sizing:content-box;width:14px;height:14px}
+  .navitem .badge{position:absolute;top:-3px;right:14px;min-width:13px;height:13px;border-radius:99px;background:var(--error);color:#fff;font-size:7px;display:grid;place-items:center;font-weight:650;padding:0 3px}
+  /* search */
+  .searchbar{display:flex;gap:8px;align-items:center;padding:3px 13px 9px;flex:none}
+  .searchfield{flex:1;height:36px;border-radius:18px;background:#eceee9;display:flex;align-items:center;gap:7px;padding:0 11px;font-size:10px;color:#2b302d;border:1px solid #dfe1db}
+  .searchfield .cursor{width:1px;height:13px;background:var(--jade);display:inline-block}
+  .cancel{font-size:10px;color:var(--jade-deep);font-weight:600;white-space:nowrap}
+  .mini-label{font-size:9px;color:var(--faint);font-weight:650;letter-spacing:.07em;padding:2px 14px 6px;flex:none}
+  .taggrid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:0 13px 7px;flex:none}
+  .tag{background:#f0f1ec;border-radius:10px;padding:7px 6px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;border:1px solid transparent}
+  .tag .ic{width:22px;height:22px;border-radius:7px;background:#fff;display:grid;place-items:center;color:var(--jade-deep)}
+  .tag b{font-size:8px;font-weight:650;line-height:1.2}
+  .tag span{font-size:7px;color:var(--faint);line-height:1.2}
+  .tag.on{background:var(--jade-soft);border-color:#b9d8ce;box-shadow:inset 0 0 0 1px #b9d8ce}
+  .tag.on .ic{background:#fff;color:var(--jade-deep)}
+  .tag.on b{color:var(--jade-deep)}
+  .filterrow{display:flex;gap:5px;padding:0 13px 7px;overflow:hidden;flex:none}
+  .filter{font-size:8px;padding:4px 7px;border:1px solid var(--line);border-radius:7px;color:#424743;white-space:nowrap;background:#fff}
+  .resulthead{display:flex;justify-content:space-between;align-items:center;padding:4px 13px 6px;flex:none}
+  .resulthead b{font-size:10px}
+  .resulthead a{font-size:8px;color:var(--jade-deep);font-weight:650;text-decoration:none}
+  /* albums */
+  .section-label{display:flex;justify-content:space-between;align-items:baseline;padding:5px 14px 6px;flex:none}
+  .section-label b{font-size:10px;letter-spacing:.03em}
+  .section-label span{font-size:8px;color:var(--faint)}
+  .albumgrid{display:grid;grid-template-columns:1fr 1fr;gap:7px;padding:0 13px 8px;flex:none}
+  .album{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  .album .cover{height:62px;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:1px;background:#dfe2dc}
+  .album .cover i{display:block;background:#c9d0c7}
+  .album .cover i:nth-child(1){background:linear-gradient(135deg,#c2cfc6,#7e9a88)}
+  .album .cover i:nth-child(2){background:linear-gradient(135deg,#d8c9b6,#a48162)}
+  .album .cover i:nth-child(3){background:linear-gradient(135deg,#c9ccd6,#858a9c)}
+  .album .cover i:nth-child(4){background:linear-gradient(135deg,#d6c3be,#a27973)}
+  .cover.v2 i:nth-child(1){background:linear-gradient(135deg,#d3c7b3,#a1805f)}
+  .cover.v2 i:nth-child(2){background:linear-gradient(135deg,#c3cfc7,#7e9887)}
+  .cover.v2 i:nth-child(3){background:linear-gradient(135deg,#d8c2bd,#a67770)}
+  .cover.v2 i:nth-child(4){background:linear-gradient(135deg,#c6c9d4,#80859a)}
+  .cover.v3 i:nth-child(1){background:linear-gradient(135deg,#c8d3ce,#7c9488)}
+  .cover.v3 i:nth-child(2){background:linear-gradient(135deg,#d9cbbc,#a98a6d)}
+  .cover.v3 i:nth-child(3){background:linear-gradient(135deg,#c7ccd5,#7f8797)}
+  .cover.v3 i:nth-child(4){background:linear-gradient(135deg,#d5c7ca,#9d7d84)}
+  .cover.v4 i:nth-child(1){background:linear-gradient(135deg,#d2d0c2,#98917a)}
+  .cover.v4 i:nth-child(2){background:linear-gradient(135deg,#c4d0d0,#7f9698)}
+  .cover.v4 i:nth-child(3){background:linear-gradient(135deg,#d7c8bf,#a17f6f)}
+  .cover.v4 i:nth-child(4){background:linear-gradient(135deg,#c9c8d3,#86839a)}
+  .album .am{padding:6px 8px 7px;display:flex;justify-content:space-between;align-items:center;gap:4px}
+  .album .am b{font-size:8.5px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .album .am span{font-size:7.5px;color:var(--faint);white-space:nowrap}
+  .album .pin{color:var(--jade);flex:none}
+  /* selection */
+  .tile.sel{outline:2px solid var(--jade);outline-offset:-2px}
+  .check{position:absolute;top:5px;right:5px;width:17px;height:17px;border-radius:50%;background:var(--jade);color:#fff;display:grid;place-items:center;z-index:3;border:1px solid rgba(255,255,255,.7)}
+  .check.off{background:rgba(255,255,255,.55);border:1px solid rgba(255,255,255,.9);color:transparent}
+  .check .icon{width:10px;height:10px;stroke-width:2.6}
+  .selbar{margin:auto 0 0;flex:none;border-top:1px solid var(--line);background:#fff;padding:8px 10px 10px}
+  .selbar .sum{display:flex;justify-content:space-between;font-size:8px;color:var(--muted);padding:0 2px 7px}
+  .selbar .sum b{color:var(--ink);font-size:9px}
+  .actions3{display:grid;grid-template-columns:1.2fr 1fr 1fr 32px;gap:5px;align-items:center}
+  .act{border:1px solid var(--line);background:#fff;border-radius:9px;padding:8px 4px;text-align:center;font-size:8px;font-weight:650;display:flex;align-items:center;justify-content:center;gap:4px;color:#2b302d}
+  .act.primary{background:var(--jade);border-color:var(--jade);color:#fff}
+  .act .icon{width:12px;height:12px}
+  /* tasks */
+  .seg{display:flex;background:#eceee9;border-radius:9px;padding:2px;margin:0 13px 8px;flex:none}
+  .seg div{flex:1;text-align:center;font-size:9px;padding:5px;border-radius:7px;color:var(--muted)}
+  .seg div.on{background:#fff;color:var(--ink);font-weight:650;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+  .task{background:#fff;border:1px solid var(--line);border-radius:12px;padding:9px 10px;margin:0 13px 7px;flex:none}
+  .task .top{display:flex;justify-content:space-between;align-items:baseline;gap:6px;font-size:9px}
+  .task .top b{font-weight:650}
+  .task.failed{border-color:#efd5d1;background:#fdf7f6}
+  .task.failed .top b{color:#8a2b23}
+  .task.failed .meta a{color:#8a2b23;font-weight:650}
+  .task .top span{font-size:8px;color:var(--faint);white-space:nowrap}
+  .task .meta{font-size:7.5px;color:var(--muted);margin-top:3px;display:flex;justify-content:space-between;gap:6px}
+  .progress{height:4px;background:#e7e9e2;border-radius:99px;margin:7px 0 4px;overflow:hidden}
+  .progress i{display:block;height:100%;background:var(--jade);border-radius:99px}
+  .progress i.warn{background:#9b6b2f}
+  .task .foot{display:flex;justify-content:space-between;align-items:center;margin-top:5px}
+  .task .foot a{font-size:8px;color:var(--jade-deep);font-weight:650;text-decoration:none}
+  .task .foot span{font-size:7.5px;color:var(--faint)}
+  .donecard{background:#eef4f0;border:1px solid #d5e5dd;border-radius:12px;padding:9px 10px;margin:0 13px 7px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex:none}
+  .donecard b{font-size:9px}
+  .donecheck{width:20px;height:20px;border-radius:50%;background:#d9ece6;color:var(--jade-deep);display:grid;place-items:center;flex:none}
+  .donecheck .icon{width:11px;height:11px;stroke-width:2.4}
+  .donecard p{font-size:7.5px;color:var(--muted);margin:2px 0 0}
+  .donecard span{font-size:8px;color:var(--jade-deep);font-weight:650;white-space:nowrap}
+  /* settings */
+  .group{margin:0 13px 10px;background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;flex:none}
+  .group .gtitle{font-size:8px;color:var(--faint);font-weight:650;letter-spacing:.08em;padding:8px 11px 5px}
+  .row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 11px;border-top:1px solid #f0f1ec;font-size:9px;min-height:29px}
+  .row .val{color:var(--faint);font-size:8px;white-space:nowrap;display:flex;align-items:center;gap:4px}
+  .row .val.jade{color:var(--jade-deep);font-weight:650}
+  .switch{width:24px;height:14px;border-radius:99px;background:var(--jade);position:relative;flex:none}
+  .switch::after{content:"";position:absolute;right:2px;top:2px;width:10px;height:10px;border-radius:50%;background:#fff}
+  .switch.off{background:#d1d5ce}
+  .switch.off::after{right:auto;left:2px}
+  /* sheet cards */
+  .components{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:18px}
+  .component{background:var(--paper);border:1px solid var(--line);border-radius:20px;padding:14px}
+  .component h3{font-size:14px;margin:0 0 4px}
+  .component .hint{font-size:11px;color:var(--muted);margin:0 0 12px}
+  .sheet{background:#fff;border-radius:20px;padding:13px;box-shadow:0 8px 24px rgba(20,30,25,.08);border:1px solid #e7e9e2}
+  .sheet .handle{width:32px;height:3px;border-radius:99px;background:#d8dad4;margin:0 auto 10px}
+  .sheet h4{font-size:13px;margin:0 0 3px;font-weight:650}
+  .sheet .sub{font-size:9.5px;color:var(--muted);margin:0 0 10px}
+  .presets{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin:8px 0}
+  .preset{border:1px solid var(--line);border-radius:8px;text-align:center;padding:6px 3px;font-size:9px}
+  .preset.on{border-color:var(--jade);background:var(--jade-soft);color:var(--jade-deep);font-weight:650}
+  .preset span{display:block;font-size:7px;color:var(--faint);margin-top:2px}
+  .estimate{background:#f3f5f0;border-radius:9px;padding:8px;display:flex;justify-content:space-between;font-size:9px;margin:8px 0}
+  .estimate b{font-weight:650}
+  .warnline{font-size:8px;color:#7a4a16;background:#fbf2e2;border-radius:7px;padding:6px;margin:7px 0;line-height:1.4}
+  .sheetbtns{display:flex;gap:6px;margin-top:9px}
+  .btn{flex:1;border:1px solid var(--line);border-radius:9px;text-align:center;padding:8px;font-size:9px;font-weight:650}
+  .btn.primary{background:var(--jade);border-color:var(--jade);color:#fff}
+  .thumbs{display:flex;gap:4px;margin:8px 0}
+  .thumbs i{flex:1;height:38px;border-radius:7px;background:linear-gradient(135deg,#c2cfc6,#7e9a88)}
+  .thumbs i:nth-child(2){background:linear-gradient(135deg,#d8c9b6,#a48162)}
+  .thumbs i:nth-child(3){background:linear-gradient(135deg,#c9ccd6,#858a9c)}
+  .thumbs i:nth-child(4){background:linear-gradient(135deg,#d6c3be,#a27973)}
+  .privacyline{font-size:8px;color:var(--muted);line-height:1.5}
+  /* flows */
+  .flows{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+  .flow{background:var(--paper);border:1px solid var(--line);border-radius:18px;padding:20px}
+  .flow .tagline{font-size:10px;letter-spacing:.12em;color:var(--jade);font-weight:650;margin-bottom:6px}
+  .step{display:flex;gap:9px;margin:9px 0;font-size:12px;line-height:1.55;color:#3d423f}
+  .step b{flex:none;width:18px;height:18px;border-radius:50%;background:var(--jade-soft);color:var(--jade-deep);font-size:9px;display:grid;place-items:center;margin-top:1px}
+  /* table */
+  table{width:100%;border-collapse:collapse;font-size:12px;background:var(--paper);border-radius:14px;overflow:hidden}
+  th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top;line-height:1.5}
+  th{font-size:10px;letter-spacing:.08em;color:var(--faint);font-weight:650;background:#f7f6f2}
+  tr:last-child td{border-bottom:none}
+  tbody tr:nth-child(even){background:#f7f6f2}
+  td b{font-weight:650}
+  .system{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+  .system .card{padding:18px}
+  .system h3{font-size:15px}
+  .system ul{margin:6px 0 0;padding-left:18px;font-size:12px;color:var(--muted);line-height:1.7}
+  .system li b{color:var(--ink)}
+  .code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;background:#efefe9;border-radius:6px;padding:1px 5px}
+  .milestones{margin-top:12px}
+  .milestones .mrow{display:flex;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:12px}
+  .milestones .mrow:last-child{border-bottom:none}
+  .milestones .m{flex:none;width:22px;height:22px;border-radius:6px;background:var(--ink);color:#fff;font-size:10px;display:grid;place-items:center;font-weight:650}
+  .milestones b{font-weight:650}
+  .milestones span{color:var(--muted);display:block;font-size:11px;line-height:1.5}
+  /* decisions */
+  .decisions{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+  .decision{background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:16px}
+  .decision .q{font-size:13px;font-weight:650;margin-bottom:5px}
+  .decision p{font-size:12px;color:var(--muted);line-height:1.6;margin:0}
+  .decision .rec{display:inline-block;margin-top:9px;font-size:10px;font-weight:650;color:var(--jade-deep);background:var(--jade-soft);padding:3px 8px;border-radius:999px}
+  footer{border-top:1px solid var(--line);margin-top:36px;padding:26px 0 46px;color:var(--faint);font-size:11px;display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap}
+  @media (max-width:900px){
+    .token-grid,.system{grid-template-columns:1fr}
+    .section-head p{display:none}
+    .hero{padding-top:48px}
+  }
+  @media (max-width:420px){
+    .phone{width:300px;height:640px}
+    .screens{grid-template-columns:1fr}
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4-4"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M18 6l-1.4 1.4M7.4 16.6 6 18"/></symbol>
+  <symbol id="i-photo" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="m4.5 17 4.6-4.4 3.2 3 2.9-2.7 4.3 4.1"/></symbol>
+  <symbol id="i-video" viewBox="0 0 24 24"><rect x="3.5" y="6" width="12" height="12" rx="2"/><path d="m15.5 10 5-2.5v9l-5-2.5"/></symbol>
+  <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="m12 3 1.6 5.4L19 10l-5.4 1.6L12 17l-1.6-5.4L5 10l5.4-1.6L12 3Z"/><path d="m18.5 15 .8 2.7 2.7.8-2.7.8-.8 2.7-.8-2.7-2.7-.8 2.7-.8.8-2.7Z"/></symbol>
+  <symbol id="i-task" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12 2.3 2.3 4.7-4.7"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M9 6.5v11l8-5.5-8-5.5Z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5.5 12.5 4 4 9-9"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3-1-5ZM12 14v6"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="18" cy="12" r="1"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></symbol>
+  <symbol id="i-compress" viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></symbol>
+  <symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.2"/><path d="M5.5 19c.8-3.1 3.4-4.8 6.5-4.8s5.7 1.7 6.5 4.8"/></symbol>
+  <symbol id="i-screen" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="11" rx="1.8"/><path d="M9 20h6M12 16v4"/></symbol>
+  <symbol id="i-laptop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="9" rx="1.5"/><path d="M3 18h18"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="8" y="3.5" width="8" height="17" rx="2"/><path d="M11 17.5h2"/></symbol>
+  <symbol id="i-food" viewBox="0 0 24 24"><path d="M4 11h16a8 8 0 0 1-16 0Z"/><path d="M7 7c0-1 1-1.5 1-2.5M12 7c0-1 1-1.5 1-2.5M17 7c0-1 1-1.5 1-2.5"/></symbol>
+  <symbol id="i-cat" viewBox="0 0 24 24"><path d="M5 10 4 4l5 3M19 10l1-6-5 3"/><path d="M5 10a7 7 0 0 0 14 0v4a7 7 0 0 1-14 0v-4Z"/><path d="M9 12h.01M15 12h.01M10 16c1.3.8 2.7.8 4 0"/></symbol>
+  <symbol id="i-dog" viewBox="0 0 24 24"><path d="M6 10 4 6l4 1M18 10l2-4-4 1"/><path d="M5 12a7 7 0 0 0 14 0v3a7 7 0 0 1-14 0v-3Z"/><path d="M9 13h.01M15 13h.01M10 17h4"/></symbol>
+  <symbol id="i-car" viewBox="0 0 24 24"><path d="m4 13 2-5h12l2 5v4H4v-4Z"/><path d="M4 13h16M7 17v2M17 17v2"/><circle cx="7" cy="14.5" r=".8"/><circle cx="17" cy="14.5" r=".8"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.2"/><circle cx="18" cy="6" r="2.2"/><circle cx="18" cy="18" r="2.2"/><path d="m8 11 8-4M8 13l8 4"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="m12 3 7 3v5c0 4.5-2.8 7.8-7 10-4.2-2.2-7-5.5-7-10V6l7-3Z"/><path d="m9 12 2 2 4-4"/></symbol>
+</svg>
+
+<div class="wrap">
+  <header class="hero">
+    <div class="eyebrow">Media Filter · v0.1 design draft</div>
+    <h1>安静的画廊</h1>
+    <p class="lead">照片是画面里唯一的高饱和元素。界面只保留三类动作：找、存成相册、处理。所有识别与上传状态都在明处，没有隐藏的云端。</p>
+    <div class="meta">
+      <span class="pill"><b>Android</b> · Jetpack Compose · Material 3</span>
+      <span class="pill"><b>6</b> 个关键页面</span>
+      <span class="pill"><b>3</b> 个底部入口</span>
+      <span class="pill">2026-12-04 · 修订 v2</span>
+    </div>
+  </header>
+
+  <nav class="toc" aria-label="目录">
+    <a href="#principles">原则</a>
+    <a href="#tokens">视觉系统</a>
+    <a href="#ia">信息架构</a>
+    <a href="#screens">六个页面</a>
+    <a href="#components">关键面板</a>
+    <a href="#flows">主流程</a>
+    <a href="#states">状态</a>
+    <a href="#system">系统约束</a>
+    <a href="#decisions">设计决策</a>
+  </nav>
+
+  <section id="principles">
+    <div class="section-head"><span class="num">01</span><h2>设计原则</h2><p>低饱和的界面，高密度的内容；每个状态都能解释自己。</p></div>
+    <div class="cards">
+      <div class="card"><div class="k">CONTENT FIRST</div><h3>照片负责彩色</h3><p>背景、导航、按钮全部低饱和。唯一的强调色是<b>深玉色</b>，只用于选中、进度和主操作。</p></div>
+      <div class="card"><div class="k">LOCAL BY DEFAULT</div><h3>本地状态可见</h3><p>识别进度、剩余时间、当前文件常驻在页面上。云端上传必须经过<b>逐批确认</b>，原图不离开手机。</p></div>
+      <div class="card"><div class="k">ONE SCREEN, ONE JOB</div><h3>不把搜索塞进底部栏</h3><p>图库是浏览，智能相册是保存的筛选，任务是进度。搜索是<b>全屏模式</b>，不是第四个 Tab。</p></div>
+      <div class="card"><div class="k">RECOVERABLE</div><h3>不做不可逆操作</h3><p>智能相册只存查询，不移动原文件；导出失败保留原件；每个任务可取消、可重试。</p></div>
+    </div>
+  </section>
+
+  <section id="tokens">
+    <div class="section-head"><span class="num">02</span><h2>视觉系统</h2><p>中性画廊底色 + 单一深玉强调色；中文字体跟随系统，不引入装饰字体。</p></div>
+    <div class="token-grid">
+      <div>
+        <h3 style="font-size:13px;color:var(--muted);font-weight:600;letter-spacing:.06em">LIGHT</h3>
+        <div class="swatches">
+          <div class="sw"><i style="background:#2e6f5e"></i><div><b>Primary</b><span>#2E6F5E</span></div></div>
+          <div class="sw"><i style="background:#d9ece6"></i><div><b>Primary container</b><span>#D9ECE6</span></div></div>
+          <div class="sw"><i style="background:#fafaf8"></i><div><b>Surface</b><span>#FAFAF8</span></div></div>
+          <div class="sw"><i style="background:#eeeeea"></i><div><b>Surface container</b><span>#EEEEEA</span></div></div>
+          <div class="sw"><i style="background:#1a1c1b"></i><div><b>On surface</b><span>#1A1C1B</span></div></div>
+          <div class="sw"><i style="background:#444845"></i><div><b>On surface variant</b><span>#444845</span></div></div>
+          <div class="sw"><i style="background:#c4c8c3"></i><div><b>Outline variant</b><span>#C4C8C3</span></div></div>
+          <div class="sw"><i style="background:#ba1a1a"></i><div><b>Error</b><span>#BA1A1A</span></div></div>
+        </div>
+        <div class="dark-strip">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px">
+            <b style="font-size:12px;letter-spacing:.08em">DARK</b><span style="font-size:10px;color:#8f9a94">跟随系统，不单独设置</span>
+          </div>
+          <div class="swatches" style="grid-template-columns:repeat(3,1fr)">
+            <div class="sw"><i style="background:#101413"></i><div><b>Surface</b><span>#101413</span></div></div>
+            <div class="sw"><i style="background:#1c201f"></i><div><b>Container</b><span>#1C201F</span></div></div>
+            <div class="sw"><i style="background:#8fd3c0"></i><div><b>Primary</b><span>#8FD3C0</span></div></div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div class="type-scale">
+          <div class="type-row"><div class="sample d1">图库</div><div class="label">Display 32 / 40</div></div>
+          <div class="type-row"><div class="sample t1">智能相册</div><div class="label">Title 22 / 28</div></div>
+          <div class="type-row"><div class="sample b1">正在本机识别 3,240 / 10,446</div><div class="label">Body 15 / 22</div></div>
+          <div class="type-row"><div class="sample l1">预计 4 分钟 · 可暂停</div><div class="label">Label 12 / 16</div></div>
+        </div>
+        <div class="spec-row">
+          <div class="spec"><b>SPACING</b><span>4 基准；屏幕边距 16；网格间隙 2；章节 24。</span></div>
+          <div class="spec"><b>SHAPE</b><span>照片 4；卡片 12；面板 28 顶部圆角。</span></div>
+          <div class="spec"><b>MOTION</b><span>180–240 ms；选中 150 ms；尊重减少动态。</span></div>
+          <div class="spec"><b>TYPE</b><span>系统字体；中文正文不小于 14sp；关键标签不截断。</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="ia">
+    <div class="section-head"><span class="num">03</span><h2>信息架构</h2><p>三个常驻入口，搜索与设置作为全屏/详情层；批量操作只在选中时出现。</p></div>
+    <div class="ia">
+      <div class="ia-row"><span class="node root">图库</span><span class="arrow">→</span><span class="node">搜索 / 筛选</span><span class="arrow">→</span><span class="node soft">结果网格</span><span class="arrow">→</span><span class="node">保存为智能相册</span></div>
+      <div class="ia-row"><span style="width:52px"></span><span class="arrow">↳</span><span class="node">多选</span><span class="arrow">→</span><span class="node">批量操作</span><span class="arrow">→</span><span class="node modal">参数 sheet</span><span class="arrow">→</span><span class="node">任务中心</span></div>
+      <div class="ia-row"><span class="node">智能相册</span><span class="arrow">→</span><span class="node soft">相册详情 = 筛选结果</span><span class="arrow">→</span><span class="node">多选 / 编辑条件</span></div>
+      <div class="ia-row"><span class="node">任务</span><span class="arrow">→</span><span class="node soft">进行中 / 已完成</span><span class="arrow">→</span><span class="node">结果与分享</span></div>
+      <div class="ia-row"><span class="node">设置</span><span class="arrow">→</span><span class="node modal">云端上传确认</span><span class="arrow">→</span><span class="node">任务中心</span></div>
+      <div class="ia-label">搜索、设置、相册详情都不占底部导航；返回键回到上一层的滚动位置。</div>
+    </div>
+  </section>
+
+  <section id="screens">
+    <div class="section-head"><span class="num">04</span><h2>六个关键页面</h2><p>低保真结构稿；颜色与图片仅用于表达层级，不作为最终视觉。</p></div>
+    <div class="screens">
+
+      <!-- 1 gallery -->
+      <div class="screen">
+        <div class="screen-head"><b>01 · 图库</b><span>浏览 / 多选入口</span></div>
+        <div class="phone">
+          <div class="statusbar"><span>9:41</span><span class="sig">●●● ▮</span></div>
+          <div class="appbar">
+            <div><h3>图库</h3><div class="sub">10,446 项 · 仅本机</div></div>
+            <div class="actions">
+              <span class="iconbtn"><svg class="icon"><use href="#i-search"/></svg></span>
+              <span class="iconbtn"><svg class="icon"><use href="#i-settings"/></svg></span>
+            </div>
+          </div>
+          <div class="banner">
+            <div class="row"><span>本地识别中</span><b>3,240 / 10,446</b></div>
+            <div class="bar"><i></i></div>
+            <div class="small"><span>预计 4 分钟</span><a>暂停</a></div>
+          </div>
+          <div class="chips">
+            <span class="chip on">全部</span><span class="chip">照片</span><span class="chip">视频</span><span class="chip">截屏</span><span class="chip">食物</span><span class="chip jade">筛选 2</span>
+          </div>
+          <div class="date">今天 · 3 月 12 日</div>
+          <div class="grid">
+            <div class="tile t1"></div>
+            <div class="tile t2"></div>
+            <div class="tile t3"></div>
+            <div class="tile t4"><span class="dur">0:24</span></div>
+            <div class="tile t5"></div>
+            <div class="tile t6"></div>
+            <div class="tile t7"></div>
+            <div class="tile t8"></div>
+            <div class="tile t9"><span class="dur">1:08</span></div>
+            <div class="tile t10"></div>
+            <div class="tile t11"></div>
+            <div class="tile t12"></div>
+          </div>
+          <div class="nav">
+            <div class="navitem on"><svg class="icon sm"><use href="#i-photo"/></svg><span>图库</span></div>
+            <div class="navitem"><svg class="icon sm"><use href="#i-sparkle"/></svg><span>智能相册</span></div>
+            <div class="navitem"><svg class="icon sm"><use href="#i-task"/></svg><span>任务</span><span class="badge">2</span></div>
+          </div>
+        </div>
+        <div class="screen-notes">
+          时间线立即可用，识别在后台渐进完成；进度条只在索引进进行时出现，完成后收起为任务页的一张卡。长按任意照片进入多选。
+        </div>
+      </div>
+
+      <!-- 2 search -->
+      <div class="screen">
+        <div class="screen-head"><b>02 · 搜索 / 筛选</b><span>全屏模式</span></div>
+        <div class="phone">
+          <div class="statusbar"><span>9:41</span><span class="sig">●●● ▮</span></div>
+          <div class="searchbar">
+            <span class="iconbtn" style="width:22px"><svg class="icon"><use href="#i-left"/></svg></span>
+            <div class="searchfield"><svg class="icon sm"><use href="#i-search"/></svg><span>猫</span><span class="cursor"></span></div>
+            <span class="cancel">取消</span>
+          </div>
+          <div class="mini-label">最近搜索</div>
+          <div class="chips" style="padding-bottom:8px"><span class="chip">截屏</span><span class="chip">2026 旅行</span><span class="chip">食物</span><span class="chip">竖屏视频</span></div>
+          <div class="mini-label">按内容</div>
+          <div class="taggrid">
+            <div class="tag"><span class="ic"><svg class="icon sm"><use href="#i-person"/></svg></span><b>人物</b><span>2,041</span></div>
+            <div class="tag"><span class="ic"><svg class="icon sm"><use href="#i-screen"/></svg></span><b>屏幕</b><span>1,284</span></div>
+            <div class="tag"><span class="ic"><svg class="icon sm"><use href="#i-laptop"/></svg></span><b>电脑</b><span>412</span></div>
+            <div class="tag"><span class="ic"><svg class="icon sm"><use href="#i-phone"/></svg></span><b>手机</b><span>208</span></div>
+            <div class="tag"><span class="ic"><svg class="icon sm"><use href="#i-food"/></svg></span><b>食物</b><span>326</span></div>
+            <div class="tag on"><span class="ic"><svg class="icon sm"><use href="#i-cat"/></svg></span><b>猫</b><span>87</span></div>
+            <div class="tag"><span class="ic"><svg class="icon sm"><use href="#i-dog"/></svg></span><b>狗</b><span>64</span></div>
+            <div class="tag"><span class="ic"><svg class="icon sm"><use href="#i-car"/></svg></span><b>车辆</b><span>192</span></div>
+          </div>
+          <div class="filterrow"><span class="filter">类型 · 全部</span><span class="filter">日期 · 今年</span><span class="filter">文件夹</span><span class="filter">更多筛选 2</span></div>
+          <div class="resulthead"><b>找到 326 项</b><a>保存为智能相册</a></div>
+          <div class="grid">
+            <div class="tile t1"><span class="tagdot">猫</span></div><div class="tile t7"></div><div class="tile t8"></div>
+            <div class="tile t4"><span class="dur">0:12</span></div><div class="tile t6"></div><div class="tile t10"></div>
+            <div class="tile t2"></div><div class="tile t9"><span class="dur">0:33</span></div><div class="tile t11"></div>
+          </div>
+          <div style="margin:auto 14px 14px;background:#eef4f0;border:1px solid #d5e5dd;border-radius:11px;padding:8px 10px;display:flex;gap:8px;align-items:center">
+            <svg class="icon sm" style="color:var(--jade-deep);flex:none"><use href="#i-shield"/></svg>
+            <span style="font-size:8.5px;color:#3d4a44;line-height:1.45">搜索只在本机索引上执行。保存相册不会移动或复制任何文件。</span>
+          </div>
+        </div>
+        <div class="screen-notes">
+          输入 200 ms 防抖；标签可多选，默认「任一」，可切「全部」。筛选结果与图库共用同一个网格，避免两套浏览体验。
+        </div>
+      </div>
+
+      <!-- 3 albums -->
+      <div class="screen">
+        <div class="screen-head"><b>03 · 智能相册</b><span>保存的筛选</span></div>
+        <div class="phone">
+          <div class="statusbar"><span>9:41</span><span class="sig">●●● ▮</span></div>
+          <div class="appbar">
+            <div><h3>智能相册</h3><div class="sub">保存的筛选，不会移动原文件</div></div>
+            <div class="actions"><span class="iconbtn"><svg class="icon"><use href="#i-plus"/></svg></span></div>
+          </div>
+          <div class="section-label"><b>系统推荐</b><span>随识别自动更新</span></div>
+          <div class="albumgrid">
+            <div class="album"><div class="cover"><i></i><i></i><i></i><i></i></div><div class="am"><b>截屏</b><span>1,284</span></div></div>
+            <div class="album"><div class="cover v2"><i></i><i></i><i></i><i></i></div><div class="am"><b>食物</b><span>326</span></div></div>
+            <div class="album"><div class="cover v3"><i></i><i></i><i></i><i></i></div><div class="am"><b>宠物</b><span>151</span></div></div>
+            <div class="album"><div class="cover v4"><i></i><i></i><i></i><i></i></div><div class="am"><b>人物</b><span>2,041</span></div></div>
+          </div>
+          <div class="section-label"><b>我的相册</b><span>3 个</span></div>
+          <div class="albumgrid">
+            <div class="album"><div class="cover v3"><i></i><i></i><i></i><i></i></div><div class="am"><b>我的猫 · 2026</b><span>87</span><svg class="icon sm pin"><use href="#i-pin"/></svg></div></div>
+            <div class="album"><div class="cover v2"><i></i><i></i><i></i><i></i></div><div class="am"><b>客户素材</b><span>214</span></div></div>
+            <div class="album"><div class="cover v4"><i></i><i></i><i></i><i></i></div><div class="am"><b>竖屏游戏</b><span>63</span></div></div>
+            <div class="album"><div class="cover" style="place-items:center;grid-template-columns:1fr;grid-template-rows:1fr"><svg class="icon" style="color:var(--jade);width:21px;height:21px;margin:auto"><use href="#i-plus"/></svg></div><div class="am"><b>新建相册</b><span>从搜索开始</span></div></div>
+          </div>
+          <div class="nav">
+            <div class="navitem"><svg class="icon sm"><use href="#i-photo"/></svg><span>图库</span></div>
+            <div class="navitem on"><svg class="icon sm"><use href="#i-sparkle"/></svg><span>智能相册</span></div>
+            <div class="navitem"><svg class="icon sm"><use href="#i-task"/></svg><span>任务</span><span class="badge">2</span></div>
+          </div>
+        </div>
+        <div class="screen-notes">
+          系统推荐使用固定查询，不预生成缩略图拼贴。长按相册可重命名、改条件、置顶、删除；删除只删查询，不删素材。
+        </div>
+      </div>
+
+      <!-- 4 selection -->
+      <div class="screen">
+        <div class="screen-head"><b>04 · 多选与批量操作</b><span>上下文模式</span></div>
+        <div class="phone">
+          <div class="statusbar"><span>9:41</span><span class="sig">●●● ▮</span></div>
+          <div class="appbar" style="padding-bottom:5px">
+            <span class="iconbtn"><svg class="icon"><use href="#i-close"/></svg></span>
+            <div style="flex:1"><h3 style="font-size:16px">已选 12</h3><div class="sub">共 10,446 项</div></div>
+            <span style="font-size:9px;color:var(--jade-deep);font-weight:650">全选</span>
+          </div>
+          <div class="chips" style="padding-bottom:5px"><span class="chip">照片 8</span><span class="chip">视频 4</span><span class="chip">1.8 GB</span></div>
+          <div class="gridwrap">
+          <div class="grid">
+            <div class="tile t1 sel"><span class="check"><svg class="icon"><use href="#i-check"/></svg></span></div>
+            <div class="tile t2"><span class="check off"><svg class="icon"><use href="#i-check"/></svg></span></div>
+            <div class="tile t3 sel"><span class="check"><svg class="icon"><use href="#i-check"/></svg></span></div>
+            <div class="tile t4 sel"><span class="check"><svg class="icon"><use href="#i-check"/></svg></span><span class="dur">0:24</span></div>
+            <div class="tile t5"><span class="check off"><svg class="icon"><use href="#i-check"/></svg></span></div>
+            <div class="tile t6 sel"><span class="check"><svg class="icon"><use href="#i-check"/></svg></span></div>
+            <div class="tile t7 sel"><span class="check"><svg class="icon"><use href="#i-check"/></svg></span></div>
+            <div class="tile t8"><span class="check off"><svg class="icon"><use href="#i-check"/></svg></span></div>
+            <div class="tile t9 sel"><span class="check"><svg class="icon"><use href="#i-check"/></svg></span><span class="dur">1:08</span></div>
+            <div class="tile t10 sel"><span class="check"><svg class="icon"><use href="#i-check"/></svg></span></div>
+            <div class="tile t11 sel"><span class="check"><svg class="icon"><use href="#i-check"/></svg></span></div>
+            <div class="tile t12 sel"><span class="check"><svg class="icon"><use href="#i-check"/></svg></span></div>
+            <div class="tile t1"><span class="check off"><svg class="icon"><use href="#i-check"/></svg></span></div>
+            <div class="tile t2 sel"><span class="check"><svg class="icon"><use href="#i-check"/></svg></span></div>
+            <div class="tile t3"><span class="check off"><svg class="icon"><use href="#i-check"/></svg></span></div>
+            <div class="tile t4 sel"><span class="check"><svg class="icon"><use href="#i-check"/></svg></span><span class="dur">0:18</span></div>
+            <div class="tile t5"><span class="check off"><svg class="icon"><use href="#i-check"/></svg></span></div>
+            <div class="tile t6 sel"><span class="check"><svg class="icon"><use href="#i-check"/></svg></span></div>
+          </div>
+          </div>
+          <div class="selbar">
+            <div class="sum"><span><b>12 项</b> · 照片 8 / 视频 4</span><span>1.8 GB</span></div>
+            <div class="actions3">
+              <div class="act primary"><svg class="icon"><use href="#i-compress"/></svg>压缩</div>
+              <div class="act"><svg class="icon"><use href="#i-video"/></svg>转 MP4</div>
+              <div class="act"><svg class="icon"><use href="#i-share"/></svg>分享</div>
+              <div class="act" style="padding:8px 0"><svg class="icon"><use href="#i-more"/></svg></div>
+            </div>
+          </div>
+        </div>
+        <div class="screen-notes">
+          选中后底部导航隐藏，换成批量操作条。压缩/转 MP4 先打开参数 sheet；不支持的编码在入队前提示，不生成半成品。
+        </div>
+      </div>
+
+      <!-- 5 tasks -->
+      <div class="screen">
+        <div class="screen-head"><b>05 · 任务中心</b><span>索引 + 处理</span></div>
+        <div class="phone">
+          <div class="statusbar"><span>9:41</span><span class="sig">●●● ▮</span></div>
+          <div class="appbar"><div><h3>任务</h3><div class="sub">本机任务不会上传</div></div><div class="actions"><span class="iconbtn"><svg class="icon"><use href="#i-settings"/></svg></span></div></div>
+          <div class="seg"><div class="on">进行中 2</div><div>已完成</div></div>
+          <div class="section-label"><b>索引与识别</b><span>充电时继续</span></div>
+          <div class="task">
+            <div class="top"><b><span class="dot"></span>本地识别</b><span>6,480 / 10,446</span></div>
+            <div class="progress"><i style="width:62%"></i></div>
+            <div class="meta"><span>预计 4 分钟 · 34°C</span><a style="color:var(--jade-deep);font-weight:650">暂停</a></div>
+          </div>
+          <div class="section-label"><b>处理</b><span>1 个进行中 · 1 个排队</span></div>
+          <div class="task">
+            <div class="top"><b>压缩 12 个视频</b><span>5 / 12</span></div>
+            <div class="progress"><i style="width:42%"></i></div>
+            <div class="meta"><span>当前 IMG_2041.MOV · 720p</span><span>约 3 分钟</span></div>
+            <div class="foot"><a>取消</a><span>已节省 86 MB</span></div>
+          </div>
+          <div class="task">
+            <div class="top"><b>转 MP4 · 3 个 MOV</b><span>排队中</span></div>
+            <div class="progress"><i style="width:0%"></i></div>
+            <div class="meta"><span>等待当前任务完成</span><span>预计 1 分钟</span></div>
+          </div>
+          <div class="task failed">
+            <div class="top"><b>1 个文件失败</b><span>14:30</span></div>
+            <div class="meta"><span>IMG_2093.MKV · 暂不支持 VP9 编码</span><a>查看原因</a></div>
+          </div>
+          <div class="section-label"><b>最近完成</b><span>查看全部</span></div>
+          <div class="donecard">
+            <span class="donecheck"><svg class="icon"><use href="#i-check"/></svg></span>
+            <div style="flex:1"><b>压缩完成 · 节省 128 MB</b><p>10 个视频 · 14:32</p></div>
+            <span>查看结果</span>
+          </div>
+          <div class="nav">
+            <div class="navitem"><svg class="icon sm"><use href="#i-photo"/></svg><span>图库</span></div>
+            <div class="navitem"><svg class="icon sm"><use href="#i-sparkle"/></svg><span>智能相册</span></div>
+            <div class="navitem on"><svg class="icon sm"><use href="#i-task"/></svg><span>任务</span></div>
+          </div>
+        </div>
+        <div class="screen-notes">
+          索引/识别与用户发起的处理放在同一页，但分组呈现。失败任务必须显示原因（例如「VP9 编码暂不支持」），并提供重试或移除。
+        </div>
+      </div>
+
+      <!-- 6 settings -->
+      <div class="screen">
+        <div class="screen-head"><b>06 · 设置</b><span>识别 / 云端 / 隐私</span></div>
+        <div class="phone">
+          <div class="statusbar"><span>9:41</span><span class="sig">●●● ▮</span></div>
+          <div class="appbar" style="padding-bottom:6px">
+            <span class="iconbtn"><svg class="icon"><use href="#i-left"/></svg></span>
+            <div style="flex:1"><h3 style="font-size:17px">设置</h3></div>
+          </div>
+          <div class="group">
+            <div class="gtitle">识别</div>
+            <div class="row"><span>识别模式</span><span class="val jade">混合 · 本地优先</span></div>
+            <div class="row"><span>自定义标签</span><span class="val">3 / 10 <span class="chev">›</span></span></div>
+            <div class="row"><span>立即识别</span><span class="val jade">开始</span></div>
+          </div>
+          <div class="group">
+            <div class="gtitle">云端</div>
+            <div class="row"><span>服务端点</span><span class="val">已配置</span></div>
+            <div class="row"><span>模型</span><span class="val">gpt-4.1-mini</span></div>
+            <div class="row"><span>API Key</span><span class="val">•••••••• 3f2a</span></div>
+            <div class="row"><span>上传前确认</span><span class="val jade"><svg class="icon sm"><use href="#i-shield"/></svg>始终开启</span></div>
+            <div class="row"><span>测试连接</span><span class="val" style="color:var(--jade-deep)"><svg class="icon sm"><use href="#i-check"/></svg>已通过</span></div>
+          </div>
+          <div class="group">
+            <div class="gtitle">索引</div>
+            <div class="row"><span>充电时识别</span><span class="switch"></span></div>
+            <div class="row"><span>允许移动网络上传</span><span class="switch off"></span></div>
+            <div class="row"><span>重建索引</span><span class="val">10,446 项 <span class="chev">›</span></span></div>
+            <div class="row"><span>清空标签缓存</span><span class="val">释放 12 MB <span class="chev">›</span></span></div>
+          </div>
+          <div class="group">
+            <div class="gtitle">隐私与关于</div>
+            <div class="row"><span>什么在本地，什么会上传</span><span class="val">查看 <span class="chev">›</span></span></div>
+            <div class="row"><span>开源许可</span><span class="val">MIT / Apache-2.0</span></div>
+            <div class="row"><span>版本</span><span class="val">0.1.0</span></div>
+          </div>
+        </div>
+        <div class="screen-notes">
+          「上传前确认」在 v0.1 不可关闭。API Key 存 Android Keystore，界面只显示末四位；服务端点不内置默认值。
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="components">
+    <div class="section-head"><span class="num">05</span><h2>关键面板</h2><p>所有阻断式操作先给范围、体积和后果，再给主按钮。</p></div>
+    <div class="components">
+      <div class="component">
+        <h3>筛选 sheet</h3>
+        <p class="hint">从搜索页或图库「筛选」进入；改动即时预览计数。</p>
+        <div class="sheet">
+          <div class="handle"></div>
+          <h4>筛选</h4>
+          <p class="sub">当前条件会与搜索词叠加</p>
+          <div style="font-size:8.5px;color:var(--faint);margin:6px 0 3px">类型</div>
+          <div class="chips" style="padding:0"><span class="chip on">全部</span><span class="chip">照片</span><span class="chip">视频</span></div>
+          <div style="font-size:8.5px;color:var(--faint);margin:9px 0 3px">日期</div>
+          <div class="chips" style="padding:0"><span class="chip">今天</span><span class="chip on">今年</span><span class="chip">自定义</span></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;font-size:9px"><span style="color:var(--faint)">方向</span><span style="color:var(--ink)">全部</span></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:7px;font-size:9px"><span style="color:var(--faint)">文件夹</span><span style="color:var(--ink)">所有</span></div>
+          <div class="sheetbtns"><div class="btn">重置</div><div class="btn primary">查看 326 项</div></div>
+        </div>
+      </div>
+      <div class="component">
+        <h3>压缩参数 sheet</h3>
+        <p class="hint">预设 + 预计体积；不支持的编码在开始前拦下。</p>
+        <div class="sheet">
+          <div class="handle"></div>
+          <h4>压缩 12 项</h4>
+          <p class="sub">视频 4 · 图片 8 · 原文件不会被修改</p>
+          <div class="presets">
+            <div class="preset">1080p<span>约 720 MB</span></div>
+            <div class="preset on">720p<span>约 460 MB</span></div>
+            <div class="preset">480p<span>约 240 MB</span></div>
+          </div>
+          <div class="estimate"><span>预计输出</span><b>420–480 MB</b></div>
+          <div class="warnline">1 个 MKV 含暂不支持的视频编码，将跳过并保留原文件。</div>
+          <div class="sheetbtns"><div class="btn">取消</div><div class="btn primary">开始压缩 11 项</div></div>
+        </div>
+      </div>
+      <div class="component">
+        <h3>云端上传确认</h3>
+        <p class="hint">每批必须确认；只发送缩略帧，不发送原图。</p>
+        <div class="sheet">
+          <div class="handle"></div>
+          <h4>确认上传</h4>
+          <p class="sub">混合模式 · 只上传本地有命中的素材</p>
+          <div class="thumbs"><i></i><i></i><i></i><i></i></div>
+          <div class="estimate"><span>37 张缩略帧</span><b>约 2.1 MB</b></div>
+          <p class="privacyline">原图、位置和文件名不会上传。缩略帧仅用于生成标签，任务结束后按缓存策略删除。</p>
+          <div class="sheetbtns"><div class="btn">仅本地识别</div><div class="btn primary">确认上传 37 项</div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="flows">
+    <div class="section-head"><span class="num">06</span><h2>三条主流程</h2><p>每条流程都能在任务页看到进度和失败原因。</p></div>
+    <div class="flows">
+      <div class="flow">
+        <div class="tagline">FLOW A · 首次进入</div>
+        <div class="step"><b>1</b><span>两页说明「本地识别」与「云端只在确认后上传」。</span></div>
+        <div class="step"><b>2</b><span>请求照片/视频权限；部分授权时显示「仅可搜索已选素材」。</span></div>
+        <div class="step"><b>3</b><span>时间线立即出现，后台开始索引与识别。</span></div>
+        <div class="step"><b>4</b><span>标签逐个出现，智能相册计数实时更新。</span></div>
+      </div>
+      <div class="flow">
+        <div class="tagline">FLOW B · 找素材</div>
+        <div class="step"><b>1</b><span>搜索词或标签 chip；结果与图库共用网格。</span></div>
+        <div class="step"><b>2</b><span>叠加类型、日期、文件夹、方向筛选。</span></div>
+        <div class="step"><b>3</b><span>多选结果，直接压缩/转 MP4/分享。</span></div>
+        <div class="step"><b>4</b><span>或「保存为智能相册」，下次一键打开。</span></div>
+      </div>
+      <div class="flow">
+        <div class="tagline">FLOW C · 处理</div>
+        <div class="step"><b>1</b><span>多选后点压缩/转 MP4，打开参数 sheet。</span></div>
+        <div class="step"><b>2</b><span>看到预设、预计体积、被跳过的文件。</span></div>
+        <div class="step"><b>3</b><span>入队后前台任务显示当前文件与取消。</span></div>
+        <div class="step"><b>4</b><span>完成后汇总节省体积，可打开或分享。</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="states">
+    <div class="section-head"><span class="num">07</span><h2>状态与错误</h2><p>空、加载、失败、部分授权都要有专门文案，不用一个转圈覆盖所有情况。</p></div>
+    <table>
+      <thead><tr><th>场景</th><th>界面</th><th>文案 / 动作</th></tr></thead>
+      <tbody>
+        <tr><td><b>图库加载</b></td><td>骨架网格，保留日期分组</td><td>不显示全屏转圈；已缓存的项先显示。</td></tr>
+        <tr><td><b>部分授权</b></td><td>顶部常驻提示条</td><td>「你只允许访问部分照片」· 管理可访问的照片</td></tr>
+        <tr><td><b>识别中</b></td><td>图库顶部进度条 / 任务卡</td><td>「正在本机识别 3,240 / 10,446」· 暂停</td></tr>
+        <tr><td><b>搜索无结果</b></td><td>空状态插画 + 条件回显</td><td>「没有找到相关素材」· 清除筛选 / 换一个标签</td></tr>
+        <tr><td><b>相册为空</b></td><td>空状态</td><td>「还没有智能相册」· 从一次搜索开始创建</td></tr>
+        <tr><td><b>任务为空</b></td><td>空状态</td><td>「任务会出现在这里」· 去图库选择</td></tr>
+        <tr><td><b>云端 401 / 离线</b></td><td>任务卡内联错误</td><td>「云端配置无效，已切回本地识别」· 去设置 / 重试</td></tr>
+        <tr><td><b>编码不支持</b></td><td>参数 sheet 预检警告</td><td>「1 个 MKV 含暂不支持的视频编码」· 跳过并保留原文件</td></tr>
+        <tr><td><b>导出缺轨</b></td><td>任务失败卡</td><td>「输出缺少音轨/视频轨，已删除产物」· 重试 / 查看原因</td></tr>
+        <tr><td><b>存储不足</b></td><td>开始前阻断</td><td>「可用空间不足，预计需要 480 MB」· 清理后重试</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="system">
+    <div class="section-head"><span class="num">08</span><h2>系统约束</h2><p>设计稿只补 v0.1 需要的三张表与一条硬规则：缺轨不算成功。</p></div>
+    <div class="system">
+      <div class="card">
+        <h3>数据模型增补</h3>
+        <ul>
+          <li><b>tag_job</b>：asset_id、state、attempts、last_error、next_retry_ms —— 单条超时与断点续跑。</li>
+          <li><b>cloud_upload_batch</b>：id、created_at、confirmed_at、item_count、bytes、status。</li>
+          <li><b>cloud_upload_item</b>：batch_id、asset_id、frame_count、status —— 逐项审计。</li>
+          <li><b>task</b> 增列：engine、total_items、done_items、failed_items、output_bytes、result_json。</li>
+          <li><b>smart_album</b> 沿用 query_json；删除相册不触碰 media_asset。</li>
+        </ul>
+        <p class="quiet" style="margin-top:10px;font-size:11px">完整字段见 <span class="code">docs/DESIGN.md §5.3</span>。</p>
+      </div>
+      <div class="card">
+        <h3>ExportValidator（硬规则）</h3>
+        <ul>
+          <li>输入预检：MediaExtractor 识别不到视频轨（如 FFV1）→ 直接拒绝，提示不支持的编码。</li>
+          <li>默认路由：MKV/MOV 直接交给 Media3 转 H.264/AAC，不做两段式。</li>
+          <li>无损转封装只允许 H.264/HEVC 视频 + AAC/Opus 音频；PCM、VP9 不提供 copy 选项。</li>
+          <li>导出后对比输入/输出轨道：<b>缺视频或缺音频即失败，删除产物</b>。</li>
+          <li>Media3 报「完成」不等于成功；只有校验通过的产物才进入结果页。</li>
+        </ul>
+        <p class="quiet" style="margin-top:10px;font-size:11px">依据：<span class="code">docs/SPRINT0.md</span> 的 5 个 MKV 样本实测。</p>
+      </div>
+    </div>
+    <div class="card milestones">
+      <h3>实施顺序</h3>
+      <div class="mrow"><span class="m">A</span><div><b>数据层</b><span>Room + 增量 MediaStore 同步 + 首屏网格；索引 1 万条 ≤ 3 min。</span></div></div>
+      <div class="mrow"><span class="m">B</span><div><b>打标</b><span>2 worker、640 解码、单条超时、断点续跑；1 万条 ≤ 10 min。</span></div></div>
+      <div class="mrow"><span class="m">C</span><div><b>搜索与相册</b><span>8 类标签 + 自定义词 + 智能相册；搜索 P95 ≤ 200 ms。</span></div></div>
+      <div class="mrow"><span class="m">D</span><div><b>处理</b><span>压缩/转封装队列 + ExportValidator；支持格式成功率 ≥ 95%，静默丢轨 0 例。</span></div></div>
+      <div class="mrow"><span class="m">E</span><div><b>云端</b><span>自定义标签 + 逐批确认；上传前确认 100% 触发。</span></div></div>
+    </div>
+  </section>
+
+  <section id="decisions">
+    <div class="section-head"><span class="num">09</span><h2>设计决策</h2><p>方向已确认；以下四项默认按建议执行，改动请直接指出。</p></div>
+    <div class="decisions">
+      <div class="decision"><div class="q">视觉方向</div><p>中性画廊 + 深玉强调色（本稿）/ 暖纸张 + 墨色 / 深色优先。相册应用更适合让照片承担色彩。</p><span class="rec">建议：本稿方向</span></div>
+      <div class="decision"><div class="q">底部导航</div><p>三个 Tab（图库 / 智能相册 / 任务），搜索做成全屏模式；或把搜索提为第四个 Tab。</p><span class="rec">建议：三个 Tab</span></div>
+      <div class="decision"><div class="q">v0.1 处理范围</div><p>MKV 路由已验证。建议 v0.1 就包含 MOV/MKV → MP4 的基础路径；容器修复和更多编码放 v0.2。</p><span class="rec">建议：包含基础转换</span></div>
+      <div class="decision"><div class="q">云端确认粒度</div><p>每一批上传都确认（更安全但多一步）/ 每次会话确认一次。v0.1 建议逐批确认。</p><span class="rec">建议：逐批确认</span></div>
+    </div>
+  </section>
+
+  <footer>
+    <span>Media Filter Mobile · v0.1 设计稿 · 修订 v2 · 2026-12-04</span>
+    <span>依据 docs/DESIGN.md、docs/SPRINT0.md；低保真，不是最终视觉</span>
+  </footer>
+</div>
+</body>
+</html>
