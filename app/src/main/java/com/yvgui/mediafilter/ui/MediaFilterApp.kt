@@ -76,6 +76,7 @@ import com.yvgui.mediafilter.ui.gallery.GalleryRoute
 import com.yvgui.mediafilter.ui.search.SearchRoute
 import com.yvgui.mediafilter.ui.settings.CloudSettingsRoute
 import com.yvgui.mediafilter.ui.tasks.BatchActionSheet
+import com.yvgui.mediafilter.ui.tasks.CloudFailureSheet
 import com.yvgui.mediafilter.ui.tasks.LocalFailureSheet
 import com.yvgui.mediafilter.ui.tasks.TaskCenterRoute
 import com.yvgui.mediafilter.ui.viewer.MediaViewerScreen
@@ -103,6 +104,7 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
     val stateHolder = rememberSaveableStateHolder()
     val snackbarHostState = remember { SnackbarHostState() }
     val manualAlbums by manualRepository.albums.collectAsStateWithLifecycle(emptyList())
+    val cloudBatches by app.cloudUploadManager.batches.collectAsStateWithLifecycle(emptyList())
 
     var overlay by remember { mutableStateOf<Overlay?>(null) }
     var viewer by remember { mutableStateOf<ViewerRequest?>(null) }
@@ -112,8 +114,7 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
     var pendingDelete by remember { mutableStateOf<List<MediaAsset>>(emptyList()) }
     var batchOpen by remember { mutableStateOf(false) }
     var showLocalFailures by remember { mutableStateOf(false) }
-    var restoreLocalFailuresAfterViewer by remember { mutableStateOf(false) }
-    var restoreCloudFailureBatchId by remember { mutableStateOf<Long?>(null) }
+    var cloudFailureBatchId by remember { mutableStateOf<Long?>(null) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -162,10 +163,6 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
 
     fun closeViewer() {
         viewer = null
-        if (restoreLocalFailuresAfterViewer) {
-            restoreLocalFailuresAfterViewer = false
-            showLocalFailures = true
-        }
     }
 
     fun shareAssets(assets: List<MediaAsset>) {
@@ -251,6 +248,10 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
     BackHandler(enabled = overlay != null) {
         if (selection.isActive) selection.clear() else overlay = null
     }
+    BackHandler(enabled = viewer == null && showLocalFailures) { showLocalFailures = false }
+    BackHandler(enabled = viewer == null && cloudFailureBatchId != null) {
+        cloudFailureBatchId = null
+    }
     BackHandler(enabled = viewer != null) { closeViewer() }
     BackHandler(enabled = panel != null) { panel = null }
     BackHandler(enabled = batchOpen) { batchOpen = false }
@@ -276,12 +277,6 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
         ) { padding ->
             Box(modifier = Modifier.fillMaxSize().padding(padding)) {
                 when {
-                    viewer != null -> MediaViewerScreen(
-                        request = viewer!!,
-                        onClose = { closeViewer() },
-                        onShare = { shareAssets(listOf(it)) },
-                    )
-
                     overlay != null -> {
                         val current = overlay!!
                         val key = when (current) {
@@ -336,7 +331,8 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                     else -> HorizontalPager(
                         state = pagerState,
                         modifier = Modifier.fillMaxSize(),
-                        userScrollEnabled = !selection.isActive,
+                        userScrollEnabled = !selection.isActive && !showLocalFailures &&
+                            cloudFailureBatchId == null,
                         beyondViewportPageCount = 1,
                     ) { page ->
                         stateHolder.SaveableStateProvider("page-$page") {
@@ -385,12 +381,7 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                                     },
                                     onDeleteAssets = { assets -> deleteAssets(assets) },
                                     onShowLocalFailures = { showLocalFailures = true },
-                                    initialFailureBatchId = restoreCloudFailureBatchId,
-                                    onOpenFailureViewer = { batchId, assets, index ->
-                                        restoreCloudFailureBatchId = batchId
-                                        openViewer(assets, index)
-                                    },
-                                    onFailureSheetClosed = { restoreCloudFailureBatchId = null },
+                                    onShowCloudFailures = { cloudFailureBatchId = it },
                                 )
                             }
                         }
@@ -462,6 +453,50 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                         onConfirmDelete = { deleteAssets(selection.selected) },
                     )
                 }
+
+                if (showLocalFailures) {
+                    LocalFailureSheet(
+                        tagging = app.taggingManager,
+                        onRetryAll = {
+                            app.taggingManager.retryFailed()
+                            scope.launch {
+                                snackbarHostState.showSnackbar("已重新排队本机识别的失败项")
+                            }
+                        },
+                        onRetry = { assetId -> app.taggingManager.retryFailedAsset(assetId) },
+                        onDelete = { asset -> deleteAssets(listOf(asset.toDomain())) },
+                        onOpen = { assets, index ->
+                            openViewer(assets.map { it.toDomain() }, index)
+                        },
+                        onDismiss = { showLocalFailures = false },
+                    )
+                }
+                cloudFailureBatchId?.let { batchId ->
+                    CloudFailureSheet(
+                        batchId = batchId,
+                        cloud = app.cloudUploadManager,
+                        batchError = cloudBatches.firstOrNull { it.id == batchId }?.lastError,
+                        onRetryAll = {
+                            app.cloudUploadManager.retryFailed(batchId)
+                            scope.launch { snackbarHostState.showSnackbar("只重试失败项") }
+                        },
+                        onRetry = { assetId ->
+                            app.cloudUploadManager.retryFailedItem(batchId, assetId)
+                        },
+                        onDelete = { asset -> deleteAssets(listOf(asset.toDomain())) },
+                        onOpen = { assets, index ->
+                            openViewer(assets.map { it.toDomain() }, index)
+                        },
+                        onDismiss = { cloudFailureBatchId = null },
+                    )
+                }
+                if (viewer != null) {
+                    MediaViewerScreen(
+                        request = viewer!!,
+                        onClose = { closeViewer() },
+                        onShare = { shareAssets(listOf(it)) },
+                    )
+                }
             }
         }
     }
@@ -500,25 +535,6 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                 createAlbumOpen = false
                 createAlbumAndAdd(name)
             },
-        )
-    }
-    if (showLocalFailures) {
-        LocalFailureSheet(
-            tagging = app.taggingManager,
-            onRetryAll = {
-                app.taggingManager.retryFailed()
-                scope.launch {
-                    snackbarHostState.showSnackbar("已重新排队本机识别的失败项")
-                }
-            },
-            onRetry = { assetId -> app.taggingManager.retryFailedAsset(assetId) },
-            onDelete = { asset -> deleteAssets(listOf(asset.toDomain())) },
-            onOpen = { assets, index ->
-                showLocalFailures = false
-                restoreLocalFailuresAfterViewer = true
-                openViewer(assets.map { it.toDomain() }, index)
-            },
-            onDismiss = { showLocalFailures = false },
         )
     }
 }

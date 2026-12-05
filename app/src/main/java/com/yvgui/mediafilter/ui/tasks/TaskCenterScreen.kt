@@ -6,6 +6,8 @@ import android.net.Uri
 import android.os.PowerManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -66,6 +69,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -141,9 +145,7 @@ fun TaskCenterRoute(
     onGoGallery: () -> Unit,
     onDeleteAssets: (List<MediaAsset>) -> Unit,
     onShowLocalFailures: () -> Unit,
-    initialFailureBatchId: Long? = null,
-    onOpenFailureViewer: (Long, List<MediaAsset>, Int) -> Unit,
-    onFailureSheetClosed: () -> Unit,
+    onShowCloudFailures: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -168,7 +170,6 @@ fun TaskCenterRoute(
     var loadingCandidates by remember { mutableStateOf(false) }
     var candidateRequest by remember { mutableStateOf(0) }
     var resultTaskId by remember { mutableStateOf<Long?>(null) }
-    var failureBatchId by remember(initialFailureBatchId) { mutableStateOf(initialFailureBatchId) }
 
     val activeTasks = tasks.filter { ProcessState.fromValue(it.state).isActive }
     val finishedTasks = tasks.filter { ProcessState.fromValue(it.state).isFinished }
@@ -394,7 +395,7 @@ fun TaskCenterRoute(
 
                             is RecentEntry.Cloud -> CloudFinishedCard(
                                 batch = entry.batch,
-                                onShowFailures = { failureBatchId = entry.batch.id },
+                                onShowFailures = { onShowCloudFailures(entry.batch.id) },
                                 onRemove = {
                                     scope.launch {
                                         cloud.remove(entry.batch.id)
@@ -456,27 +457,6 @@ fun TaskCenterRoute(
             taskId = taskId,
             manager = manager,
             onDismiss = { resultTaskId = null },
-        )
-    }
-    failureBatchId?.let { batchId ->
-        CloudFailureSheet(
-            batchId = batchId,
-            cloud = cloud,
-            batchError = cloudBatches.firstOrNull { it.id == batchId }?.lastError,
-            onRetryAll = {
-                cloud.retryFailed(batchId)
-                note("只重试失败项")
-            },
-            onRetry = { assetId -> cloud.retryFailedItem(batchId, assetId) },
-            onDelete = { asset -> onDeleteAssets(listOf(asset.toDomain())) },
-            onOpen = { assets, index ->
-                onOpenFailureViewer(batchId, assets.map { it.toDomain() }, index)
-                failureBatchId = null
-            },
-            onDismiss = {
-                failureBatchId = null
-                onFailureSheetClosed()
-            },
         )
     }
 }
@@ -1245,7 +1225,7 @@ fun LocalFailureSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CloudFailureSheet(
+fun CloudFailureSheet(
     batchId: Long,
     cloud: CloudUploadManager,
     batchError: String?,
@@ -1273,7 +1253,6 @@ private fun CloudFailureSheet(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FailureSheet(
     title: String,
@@ -1286,57 +1265,87 @@ private fun FailureSheet(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        dragHandle = { BottomSheetDefaults.DragHandle() },
+    val listState = rememberLazyListState()
+    // Kept in the normal composition (not a modal dialog) so it stays exactly as-is
+    // under the full-screen viewer and reappears unchanged when the viewer closes.
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.32f))
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = { onDismiss() })
+            },
     ) {
-        Column(
+        Surface(
             modifier = Modifier
+                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
         ) {
-            Text(
-                text = if (rows.isEmpty()) title else "$title · ${rows.size} 项",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(8.dp))
-            if (rows.isEmpty()) {
-                Text(
-                    text = "没有待处理的失败项。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 32.dp),
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 10.dp, bottom = 14.dp)
+                        .align(Alignment.CenterHorizontally)
+                        .size(32.dp, 4.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)),
                 )
-            } else {
-                LazyColumn(modifier = Modifier.heightIn(max = 430.dp)) {
-                    itemsIndexed(rows, key = { _, row -> row.asset.id }) { index, row ->
-                        FailureRow(
-                            item = row,
-                            context = context,
-                            onOpen = { onOpen(rows.map { it.asset }, index) },
-                            onRetry = { onRetry(row.asset.id) },
-                            onDelete = { onDelete(row.asset) },
-                        )
+                Text(
+                    text = if (rows.isEmpty()) title else "$title · ${rows.size} 项",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                if (rows.isEmpty()) {
+                    Text(
+                        text = "没有待处理的失败项。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 32.dp),
+                    )
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.heightIn(max = 430.dp),
+                    ) {
+                        itemsIndexed(rows, key = { _, row -> row.asset.id }) { index, row ->
+                            FailureRow(
+                                item = row,
+                                context = context,
+                                onOpen = { onOpen(rows.map { it.asset }, index) },
+                                onRetry = { onRetry(row.asset.id) },
+                                onDelete = { onDelete(row.asset) },
+                            )
+                        }
                     }
                 }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(onClick = onDismiss) { Text("关闭") }
-                FilledTonalButton(onClick = onRetryAll, enabled = rows.isNotEmpty()) {
-                    Text("重试失败项")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = onDismiss) { Text("关闭") }
+                    FilledTonalButton(onClick = onRetryAll, enabled = rows.isNotEmpty()) {
+                        Text("重试失败项")
+                    }
                 }
             }
         }
