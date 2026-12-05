@@ -13,6 +13,7 @@ import com.yvgui.mediafilter.domain.model.MediaType
         Index("date_taken_ms"),
         Index("media_type"),
         Index("tag_status"),
+        Index(value = ["date_added_ms", "date_taken_ms", "id"]),
     ],
 )
 data class MediaAssetEntity(

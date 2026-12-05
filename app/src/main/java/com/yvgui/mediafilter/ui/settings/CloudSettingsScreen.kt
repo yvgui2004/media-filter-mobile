@@ -117,6 +117,7 @@ fun CloudSettingsRoute(
     var showUpload by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf<List<MediaAssetEntity>>(emptyList()) }
     var preparing by remember { mutableStateOf(false) }
+    var uploadRequest by remember { mutableStateOf(0) }
 
     fun note(message: String) {
         scope.launch { snackbarHostState.showSnackbar(message) }
@@ -127,18 +128,28 @@ fun CloudSettingsRoute(
             note("暂无可上传项")
             return
         }
-        if (preparing) return
+        if (preparing || showUpload) return
+        uploadRequest += 1
+        val request = uploadRequest
+        preview = emptyList()
+        preparing = true
+        showUpload = true
         scope.launch {
-            preparing = true
             val items = runCatching { manager.previewCandidates(20) }.getOrDefault(emptyList())
+            if (request != uploadRequest || !showUpload) return@launch
+            preview = items
             preparing = false
             if (items.isEmpty()) {
+                showUpload = false
                 note("暂无可上传项")
-            } else {
-                preview = items
-                showUpload = true
             }
         }
+    }
+
+    fun dismissUpload() {
+        uploadRequest += 1
+        preparing = false
+        showUpload = false
     }
 
     val endpointError = CloudEndpoint.validate(endpoint)
@@ -623,26 +634,27 @@ fun CloudSettingsRoute(
     if (showUpload) {
         UploadConfirmSheet(
             assets = preview,
-            onDismiss = { showUpload = false },
+            loading = preparing,
+            onDismiss = { dismissUpload() },
             onLocalOnly = {
-                showUpload = false
+                dismissUpload()
                 note("本批保持仅本地，不会上传")
             },
             onConfirm = { ids ->
                 scope.launch {
                     when (val result = manager.confirmUpload(ids)) {
                         is CloudConfirmResult.Started -> {
-                            showUpload = false
+                            dismissUpload()
                             note("已开始上传 ${ids.size} 项缩略帧")
                         }
                         CloudConfirmResult.NotConfigured -> {
-                            showUpload = false
+                            dismissUpload()
                             note("请先完成云端配置")
                         }
                         CloudConfirmResult.AlreadyActive ->
                             note("已有上传任务在进行")
                         CloudConfirmResult.Empty -> {
-                            showUpload = false
+                            dismissUpload()
                             note("候选已变化，请重新打开确认")
                         }
                     }

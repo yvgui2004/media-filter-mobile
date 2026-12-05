@@ -42,7 +42,7 @@ data class CloudBatchEntity(
 @Entity(
     tableName = "cloud_batch_item",
     primaryKeys = ["batch_id", "asset_id"],
-    indices = [Index("batch_id"), Index("batch_id", "state")],
+    indices = [Index("batch_id"), Index("batch_id", "state"), Index("asset_id", "state")],
 )
 data class CloudBatchItemEntity(
     @ColumnInfo(name = "batch_id")

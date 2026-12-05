@@ -148,6 +148,7 @@ fun TaskCenterRoute(
     var showUploadSheet by remember { mutableStateOf(false) }
     var previewAssets by remember { mutableStateOf<List<MediaAssetEntity>>(emptyList()) }
     var loadingCandidates by remember { mutableStateOf(false) }
+    var candidateRequest by remember { mutableStateOf(0) }
     var resultTaskId by remember { mutableStateOf<Long?>(null) }
 
     val activeTasks = tasks.filter { ProcessState.fromValue(it.state).isActive }
@@ -181,18 +182,29 @@ fun TaskCenterRoute(
             note("暂无可上传项")
             return
         }
-        if (loadingCandidates) return
+        if (loadingCandidates || showUploadSheet) return
+        // Open the sheet right away; the candidate query can take a moment on large albums.
+        candidateRequest += 1
+        val request = candidateRequest
+        previewAssets = emptyList()
+        loadingCandidates = true
+        showUploadSheet = true
         scope.launch {
-            loadingCandidates = true
             val items = runCatching { cloud.previewCandidates(20) }.getOrDefault(emptyList())
+            if (request != candidateRequest || !showUploadSheet) return@launch
+            previewAssets = items
             loadingCandidates = false
             if (items.isEmpty()) {
+                showUploadSheet = false
                 note("暂无可上传项")
-            } else {
-                previewAssets = items
-                showUploadSheet = true
             }
         }
+    }
+
+    fun dismissUploadSheet() {
+        candidateRequest += 1
+        loadingCandidates = false
+        showUploadSheet = false
     }
 
     Scaffold(
@@ -398,26 +410,27 @@ fun TaskCenterRoute(
     if (showUploadSheet) {
         UploadConfirmSheet(
             assets = previewAssets,
-            onDismiss = { showUploadSheet = false },
+            loading = loadingCandidates,
+            onDismiss = { dismissUploadSheet() },
             onLocalOnly = {
-                showUploadSheet = false
+                dismissUploadSheet()
                 note("本批保持仅本地，不会上传")
             },
             onConfirm = { ids ->
                 scope.launch {
                     when (val result = cloud.confirmUpload(ids)) {
                         is CloudConfirmResult.Started -> {
-                            showUploadSheet = false
+                            dismissUploadSheet()
                             note("已开始上传 ${ids.size} 项缩略帧")
                         }
                         CloudConfirmResult.NotConfigured -> {
-                            showUploadSheet = false
+                            dismissUploadSheet()
                             note("请先完成云端配置")
                         }
                         CloudConfirmResult.AlreadyActive ->
                             note("已有上传任务在进行")
                         CloudConfirmResult.Empty -> {
-                            showUploadSheet = false
+                            dismissUploadSheet()
                             note("候选已变化，请重新打开确认")
                         }
                     }

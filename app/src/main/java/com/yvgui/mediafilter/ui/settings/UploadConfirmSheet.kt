@@ -45,12 +45,14 @@ import java.util.Locale
 
 /**
  * Per-batch confirmation with real thumbnails. [assets] is the exact snapshot the
- * user is approving; confirming uploads those asset IDs only.
+ * user is approving; confirming uploads those asset IDs only. While the candidate
+ * query runs, the sheet opens immediately with [loading] and disabled actions.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UploadConfirmSheet(
     assets: List<MediaAssetEntity>,
+    loading: Boolean,
     onDismiss: () -> Unit,
     onLocalOnly: () -> Unit,
     onConfirm: (List<Long>) -> Unit,
@@ -59,6 +61,7 @@ fun UploadConfirmSheet(
     val videoCount = assets.count { it.mediaType == MediaType.VIDEO.value }
     val frames = assets.size + videoCount
     val previews = assets.take(4)
+    val ready = !loading && assets.isNotEmpty()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -86,7 +89,7 @@ fun UploadConfirmSheet(
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 ) {
                     Text(
-                        text = "本批 ${assets.size} 项",
+                        text = if (loading) "正在准备…" else "本批 ${assets.size} 项",
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     )
@@ -101,30 +104,52 @@ fun UploadConfirmSheet(
 
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                previews.forEach { asset ->
-                    PreviewThumb(asset, modifier = Modifier.weight(1f))
-                }
-                repeat(4 - previews.size) {
-                    Spacer(
-                        Modifier
-                            .weight(1f)
-                            .height(92.dp),
-                    )
+                if (loading) {
+                    repeat(4) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(92.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        }
+                    }
+                } else {
+                    previews.forEach { asset ->
+                        PreviewThumb(asset, modifier = Modifier.weight(1f))
+                    }
+                    repeat(4 - previews.size) {
+                        Spacer(
+                            Modifier
+                                .weight(1f)
+                                .height(92.dp),
+                        )
+                    }
                 }
             }
 
             Spacer(Modifier.height(14.dp))
             Text(
-                text = "$frames 张缩略帧 · 约 ${estimateText(frames)}",
+                text = if (loading) {
+                    "正在读取候选并生成预览…"
+                } else {
+                    "$frames 张缩略帧 · 约 ${estimateText(frames)}"
+                },
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = if (videoCount > 0) {
-                    "长边 768 px · JPEG · 视频取 30% / 70% 两帧"
-                } else {
-                    "长边 768 px · JPEG · 仅用于生成标签"
+                text = when {
+                    loading -> "本批最多 20 项 · 长边 768 px JPEG"
+                    videoCount > 0 -> "长边 768 px · JPEG · 视频取 30% / 70% 两帧"
+                    else -> "长边 768 px · JPEG · 仅用于生成标签"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -158,6 +183,7 @@ fun UploadConfirmSheet(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(
                     onClick = onLocalOnly,
+                    enabled = !loading,
                     modifier = Modifier.weight(1f).height(50.dp),
                     shape = RoundedCornerShape(16.dp),
                 ) {
@@ -165,11 +191,16 @@ fun UploadConfirmSheet(
                 }
                 Button(
                     onClick = { onConfirm(assets.map { it.id }) },
+                    enabled = ready,
                     modifier = Modifier.weight(1.2f).height(50.dp),
                     shape = RoundedCornerShape(16.dp),
                 ) {
                     Text(
-                        text = "确认上传 ${assets.size} 项",
+                        text = when {
+                            loading -> "正在读取候选…"
+                            assets.isEmpty() -> "确认上传"
+                            else -> "确认上传 ${assets.size} 项"
+                        },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                     )

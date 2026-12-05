@@ -164,7 +164,7 @@ class CloudClient {
         try {
             http.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val code = http.responseCode
-            if (code !in 200..299) throw statusException(code)
+            if (code !in 200..299) throw statusException(code, errorDetail(http))
             val text = http.inputStream.bufferedReader(Charsets.UTF_8).use { readLimited(it) }
             if (text.isBlank()) throw CloudParseException()
             return text
@@ -185,17 +185,43 @@ class CloudClient {
         }
     }
 
-    private fun statusException(code: Int): CloudRequestException = when (code) {
-        400 -> CloudConfigException("请求被拒绝：检查端点与模型")
-        401 -> CloudConfigException("API Key 无效或已过期")
-        403 -> CloudConfigException("API Key 没有访问权限")
-        404 -> CloudConfigException("端点不存在：检查基础地址")
-        408 -> CloudRetryableException("请求超时")
-        413 -> CloudConfigException("缩略帧过大，服务拒绝接收")
-        429 -> CloudRetryableException("请求过于频繁")
-        in 300..399 -> CloudConfigException("端点发生重定向，请填写最终地址")
-        in 500..599 -> CloudRetryableException("云端服务异常")
-        else -> CloudConfigException("请求失败：HTTP $code")
+    /** Reads at most a short error message from the body; never logs it. */
+    private fun errorDetail(http: HttpURLConnection): String? = runCatching {
+        val stream = http.errorStream ?: return null
+        val text = stream.bufferedReader(Charsets.UTF_8).use { reader ->
+            val buffer = CharArray(4 * 1024)
+            val out = StringBuilder()
+            while (out.length < 4 * 1024) {
+                val read = reader.read(buffer)
+                if (read < 0) break
+                out.append(buffer, 0, read)
+            }
+            out.toString()
+        }
+        val parsed = runCatching {
+            JSONObject(text).optJSONObject("error")?.optString("message")
+        }.getOrNull()
+        (parsed?.takeIf { it.isNotBlank() } ?: text)
+            .trim()
+            .take(160)
+            .ifBlank { null }
+    }.getOrNull()
+
+    private fun statusException(code: Int, detail: String? = null): CloudRequestException {
+        fun message(base: String): String =
+            if (detail.isNullOrBlank()) base else "$base：$detail"
+        return when (code) {
+            400 -> CloudConfigException(message("请求被拒绝：检查端点与模型"))
+            401 -> CloudConfigException(message("API Key 无效或已过期"))
+            403 -> CloudConfigException(message("API Key 没有访问权限"))
+            404 -> CloudConfigException(message("端点不存在：检查基础地址"))
+            408 -> CloudRetryableException(message("请求超时"))
+            413 -> CloudConfigException(message("缩略帧过大，服务拒绝接收"))
+            429 -> CloudRetryableException(message("请求过于频繁"))
+            in 300..399 -> CloudConfigException(message("端点发生重定向，请填写最终地址"))
+            in 500..599 -> CloudRetryableException(message("云端服务异常"))
+            else -> CloudConfigException(message("请求失败：HTTP $code"))
+        }
     }
 
     // ---------------------------------------------------------------- response

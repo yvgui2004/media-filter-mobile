@@ -28,7 +28,7 @@ import com.yvgui.mediafilter.data.process.ProcessTaskEntity
         CloudBatchEntity::class,
         CloudBatchItemEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -246,6 +246,22 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Ordering index for the cloud candidate query (date_added DESC, date_taken DESC, id DESC).
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_media_asset_date_added_ms_date_taken_ms_id` " +
+                        "ON `media_asset` (`date_added_ms`, `date_taken_ms`, `id`)",
+                )
+                // Correlated lookups by asset_id, filtered by item state.
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_cloud_batch_item_asset_id_state` " +
+                        "ON `cloud_batch_item` (`asset_id`, `state`)",
+                )
+            }
+        }
+
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext,
@@ -258,6 +274,7 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_4_5,
                     MIGRATION_5_6,
                     MIGRATION_6_7,
+                    MIGRATION_7_8,
                 )
                 .fallbackToDestructiveMigration()
                 .build()
