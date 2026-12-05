@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -140,6 +141,7 @@ fun TaskCenterRoute(
     onGoGallery: () -> Unit,
     onDeleteAssets: (List<MediaAsset>) -> Unit,
     onShowLocalFailures: () -> Unit,
+    onOpenViewer: (List<MediaAsset>, Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -465,6 +467,10 @@ fun TaskCenterRoute(
             },
             onRetry = { assetId -> cloud.retryFailedItem(batchId, assetId) },
             onDelete = { asset -> onDeleteAssets(listOf(asset.toDomain())) },
+            onOpen = { assets, index ->
+                failureBatchId = null
+                onOpenViewer(assets.map { it.toDomain() }, index)
+            },
             onDismiss = { failureBatchId = null },
         )
     }
@@ -1215,17 +1221,19 @@ fun LocalFailureSheet(
     onRetryAll: () -> Unit,
     onRetry: (Long) -> Unit,
     onDelete: (MediaAssetEntity) -> Unit,
+    onOpen: (List<MediaAssetEntity>, Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val rows by remember { tagging.failures }
         .collectAsStateWithLifecycle(initialValue = emptyList())
     FailureSheet(
         title = "本机识别失败",
-        subtitle = "失败项会自动退避重试，满 3 次后标记为「处理失败」并停止；也可以立即重试或删除。",
+        subtitle = "失败项会自动退避重试，满 3 次后标记为「处理失败」并停止；点条目可查看原图，也可以立即重试或删除。",
         rows = rows.map { FailureItem(it.asset, it.attempts, it.lastError) },
         onRetryAll = onRetryAll,
         onRetry = onRetry,
         onDelete = onDelete,
+        onOpen = onOpen,
         onDismiss = onDismiss,
     )
 }
@@ -1239,6 +1247,7 @@ private fun CloudFailureSheet(
     onRetryAll: () -> Unit,
     onRetry: (Long) -> Unit,
     onDelete: (MediaAssetEntity) -> Unit,
+    onOpen: (List<MediaAssetEntity>, Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val rows by remember(batchId) { cloud.observeFailures(batchId) }
@@ -1248,12 +1257,13 @@ private fun CloudFailureSheet(
         subtitle = if (rows.isEmpty() && batchError != null) {
             "批次错误：$batchError"
         } else {
-            "重试只会重新上传这些项的缩略帧。"
+            "点条目可查看原图；重试只会重新上传这些项的缩略帧。"
         },
         rows = rows.map { FailureItem(it.asset, it.attempts, it.lastError) },
         onRetryAll = onRetryAll,
         onRetry = onRetry,
         onDelete = onDelete,
+        onOpen = onOpen,
         onDismiss = onDismiss,
     )
 }
@@ -1267,6 +1277,7 @@ private fun FailureSheet(
     onRetryAll: () -> Unit,
     onRetry: (Long) -> Unit,
     onDelete: (MediaAssetEntity) -> Unit,
+    onOpen: (List<MediaAssetEntity>, Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -1302,10 +1313,11 @@ private fun FailureSheet(
                 )
             } else {
                 LazyColumn(modifier = Modifier.heightIn(max = 430.dp)) {
-                    items(rows, key = { it.asset.id }) { row ->
+                    itemsIndexed(rows, key = { _, row -> row.asset.id }) { index, row ->
                         FailureRow(
                             item = row,
                             context = context,
+                            onOpen = { onOpen(rows.map { it.asset }, index) },
                             onRetry = { onRetry(row.asset.id) },
                             onDelete = { onDelete(row.asset) },
                         )
@@ -1330,12 +1342,14 @@ private fun FailureSheet(
 private fun FailureRow(
     item: FailureItem,
     context: Context,
+    onOpen: () -> Unit,
     onRetry: () -> Unit,
     onDelete: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clickable(onClick = onOpen)
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

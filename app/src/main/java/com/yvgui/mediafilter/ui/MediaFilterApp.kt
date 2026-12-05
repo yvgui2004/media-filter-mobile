@@ -375,6 +375,7 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                                     },
                                     onDeleteAssets = { assets -> deleteAssets(assets) },
                                     onShowLocalFailures = { showLocalFailures = true },
+                                    onOpenViewer = ::openViewer,
                                 )
                             }
                         }
@@ -497,6 +498,10 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
             },
             onRetry = { assetId -> app.taggingManager.retryFailedAsset(assetId) },
             onDelete = { asset -> deleteAssets(listOf(asset.toDomain())) },
+            onOpen = { assets, index ->
+                showLocalFailures = false
+                openViewer(assets.map { it.toDomain() }, index)
+            },
             onDismiss = { showLocalFailures = false },
         )
     }
