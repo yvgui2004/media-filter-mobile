@@ -3,6 +3,8 @@
 [![CI](https://github.com/yvgui2004/media-filter-mobile/actions/workflows/ci.yml/badge.svg)](https://github.com/yvgui2004/media-filter-mobile/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/yvgui2004/media-filter-mobile)](LICENSE)
 
+官网与下载页：<https://yvgui2004.github.io/media-filter-mobile/>
+
 Android 端的「相册内容搜索 + 智能相册 + 找到就处理」。Sprint 0 技术验证已完成，v0.1 阶段 A（Room + 增量 MediaStore 同步 + 3 列图库首屏）、阶段 B（本地打标 worker）、阶段 C（搜索、筛选、智能相册）与阶段 D（批量压缩/转封装 + 持久化任务中心）已在真机或模拟器验收通过；0.1.1 补齐悬浮岛导航、全屏查看器、长按多选整理与重复图片相册；0.1.2 让悬浮岛真正浮在内容上，并加入长按拖动多选与 Q 弹切换；0.2.0 落地真实批量处理：预检、压缩、转封装、输出校验、暂停/继续/取消/重试、热暂停与任务持久化。0.3.0 落地阶段 E：可选的云端打标，走 OpenAI 兼容的 Chat Completions 协议，逐批确认、只上传缩略帧，标签与本地结果合并进搜索和智能相册。0.3.1 修复「查看并确认」需要等候选查询跑完才弹层的问题：点按立即弹出确认页并显示加载骨架，同时为候选排序补索引（Room v8）。0.4.0 补齐云端用量与参考费用、四家供应商预设、`content` 对象兼容，以及平台解不了的视频用 FFmpeg 兜底抽帧（Room v9）；连续失败 3 次的素材会打上「处理失败」状态标签并退出所有队列，任务中心可逐项重试或删除（Room v10）。0.5.0 加入全库离线文字识别：设备端 ML Kit 中文模型识别图内文字（Room v11），搜索框可按图内文字匹配，关键词规则能把文字命中变成标签；云端打标改为 4 路并发、遇 429 自动降级并复用连接，已成功处理（包括零标签结果）的素材不再重复入队；关闭查看器不再把图库滚回照片日期。仓库主入口已切到图库，Sprint 0 的 spike harness 保留在 `app/src/main/java/com/yvgui/mediafilter/spike/` 供回归。
 
 ## 界面
