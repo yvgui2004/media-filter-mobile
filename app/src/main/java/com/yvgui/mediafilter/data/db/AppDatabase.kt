@@ -28,7 +28,7 @@ import com.yvgui.mediafilter.data.process.ProcessTaskEntity
         CloudBatchEntity::class,
         CloudBatchItemEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -278,6 +278,41 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "INSERT OR REPLACE INTO `tag` (`id`, `group_key`, `kind`, `label_zh`, `label_en`) " +
+                        "VALUES ('process_failed', 'status', 2, '处理失败', 'Process failed')",
+                )
+                // Backfill only exhausted assets: a tag_status = 3 row with attempts < 3
+                // is still queued for automatic retry and must not carry the special tag.
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO `asset_tag`
+                      (`asset_id`, `tag_id`, `source`, `confidence`, `created_at_ms`)
+                    SELECT a.`id`, 'process_failed', 4, NULL, COALESCE(a.`tagged_at_ms`, 0)
+                    FROM `media_asset` a
+                    WHERE a.`tag_status` = 3
+                      AND a.`deleted_at_ms` IS NULL
+                      AND COALESCE(
+                        (SELECT j.`attempts` FROM `tag_job` j WHERE j.`asset_id` = a.`id`),
+                        3
+                      ) >= 3
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        /** Fresh installs skip every migration, so seed the status tag row here. */
+        private val SEED_SYSTEM_TAGS = object : RoomDatabase.Callback() {
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "INSERT OR REPLACE INTO `tag` (`id`, `group_key`, `kind`, `label_zh`, `label_en`) " +
+                        "VALUES ('process_failed', 'status', 2, '处理失败', 'Process failed')",
+                )
+            }
+        }
+
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext,
@@ -292,7 +327,9 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_6_7,
                     MIGRATION_7_8,
                     MIGRATION_8_9,
+                    MIGRATION_9_10,
                 )
+                .addCallback(SEED_SYSTEM_TAGS)
                 .fallbackToDestructiveMigration()
                 .build()
                 .also { instance = it }

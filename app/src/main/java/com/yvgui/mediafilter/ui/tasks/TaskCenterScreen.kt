@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.CloudQueue
@@ -64,24 +65,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.yvgui.mediafilter.MediaFilterApplication
 import com.yvgui.mediafilter.data.cloud.CloudBatchActivity
 import com.yvgui.mediafilter.data.cloud.CloudBatchEntity
 import com.yvgui.mediafilter.data.cloud.CloudConfirmResult
+import com.yvgui.mediafilter.data.cloud.CloudUploadManager
 import com.yvgui.mediafilter.data.db.MediaAssetEntity
 import com.yvgui.mediafilter.data.process.ProcessingManager
 import com.yvgui.mediafilter.data.process.ProcessItemEntity
 import com.yvgui.mediafilter.data.process.ProcessTaskEntity
+import com.yvgui.mediafilter.data.tag.TaggingManager
 import com.yvgui.mediafilter.domain.cloud.CloudBatchStatus
 import com.yvgui.mediafilter.domain.cloud.CloudEndpoint
 import com.yvgui.mediafilter.domain.cloud.CloudMode
 import com.yvgui.mediafilter.domain.cloud.CloudPricing
 import com.yvgui.mediafilter.domain.cloud.CloudUsage
+import com.yvgui.mediafilter.domain.model.MediaAsset
 import com.yvgui.mediafilter.domain.model.MediaType
 import com.yvgui.mediafilter.domain.process.PauseReason
 import com.yvgui.mediafilter.domain.process.ProcessActivity
@@ -128,6 +135,7 @@ private sealed interface RecentEntry {
 fun TaskCenterRoute(
     onOpenSettings: () -> Unit,
     onGoGallery: () -> Unit,
+    onDeleteAssets: (List<MediaAsset>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -152,6 +160,8 @@ fun TaskCenterRoute(
     var loadingCandidates by remember { mutableStateOf(false) }
     var candidateRequest by remember { mutableStateOf(0) }
     var resultTaskId by remember { mutableStateOf<Long?>(null) }
+    var showLocalFailures by remember { mutableStateOf(false) }
+    var failureBatchId by remember { mutableStateOf<Long?>(null) }
 
     val activeTasks = tasks.filter { ProcessState.fromValue(it.state).isActive }
     val finishedTasks = tasks.filter { ProcessState.fromValue(it.state).isFinished }
@@ -287,10 +297,7 @@ fun TaskCenterRoute(
                                 note("已暂停识别，已有标签保留")
                             },
                             onResume = { tagging.start(force = true) },
-                            onRetry = {
-                                tagging.retryFailed()
-                                note("只重试失败的 ${taggingState.failed} 项")
-                            },
+                            onShowFailures = { showLocalFailures = true },
                         )
                     }
                 }
@@ -380,10 +387,7 @@ fun TaskCenterRoute(
 
                             is RecentEntry.Cloud -> CloudFinishedCard(
                                 batch = entry.batch,
-                                onRetry = {
-                                    cloud.retryFailed(entry.batch.id)
-                                    note("只重试失败的 ${entry.batch.failedItems} 项")
-                                },
+                                onShowFailures = { failureBatchId = entry.batch.id },
                                 onRemove = {
                                     scope.launch {
                                         cloud.remove(entry.batch.id)
@@ -445,6 +449,32 @@ fun TaskCenterRoute(
             taskId = taskId,
             manager = manager,
             onDismiss = { resultTaskId = null },
+        )
+    }
+    if (showLocalFailures) {
+        LocalFailureSheet(
+            tagging = tagging,
+            onRetryAll = {
+                tagging.retryFailed()
+                note("已重新排队本机识别的失败项")
+            },
+            onRetry = { assetId -> tagging.retryFailedAsset(assetId) },
+            onDelete = { asset -> onDeleteAssets(listOf(asset.toDomain())) },
+            onDismiss = { showLocalFailures = false },
+        )
+    }
+    failureBatchId?.let { batchId ->
+        CloudFailureSheet(
+            batchId = batchId,
+            cloud = cloud,
+            batchError = cloudBatches.firstOrNull { it.id == batchId }?.lastError,
+            onRetryAll = {
+                cloud.retryFailed(batchId)
+                note("只重试失败项")
+            },
+            onRetry = { assetId -> cloud.retryFailedItem(batchId, assetId) },
+            onDelete = { asset -> onDeleteAssets(listOf(asset.toDomain())) },
+            onDismiss = { failureBatchId = null },
         )
     }
 }
@@ -689,7 +719,7 @@ private fun RecognitionCard(
     activity: ProcessActivity,
     onPause: () -> Unit,
     onResume: () -> Unit,
-    onRetry: () -> Unit,
+    onShowFailures: () -> Unit,
 ) {
     val running = state.running
     val fraction = if (state.total > 0) state.done.toFloat() / state.total else 0f
@@ -729,8 +759,10 @@ private fun RecognitionCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.End,
         ) {
-            if (state.failed > 0 && !running) {
-                TextButton(onClick = onRetry) { Text("重试失败 ${state.failed}") }
+            if (state.permanentFailed > 0) {
+                TextButton(onClick = onShowFailures) {
+                    Text("查看失败 ${state.permanentFailed}")
+                }
             }
             if (running) {
                 TextButton(onClick = onPause) {
@@ -1097,7 +1129,7 @@ private fun CloudSectionCard(
 @Composable
 private fun CloudFinishedCard(
     batch: CloudBatchEntity,
-    onRetry: () -> Unit,
+    onShowFailures: () -> Unit,
     onRemove: () -> Unit,
 ) {
     val done = batch.status == CloudBatchStatus.DONE
@@ -1172,9 +1204,226 @@ private fun CloudFinishedCard(
             horizontalArrangement = Arrangement.End,
         ) {
             if (failed || (done && batch.failedItems > 0)) {
-                TextButton(onClick = onRetry) { Text("重试") }
+                TextButton(onClick = onShowFailures) { Text("查看失败 ${batch.failedItems}") }
             }
             TextButton(onClick = onRemove) { Text("移除") }
+        }
+    }
+}
+
+private data class FailureItem(
+    val asset: MediaAssetEntity,
+    val attempts: Int,
+    val error: String?,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LocalFailureSheet(
+    tagging: TaggingManager,
+    onRetryAll: () -> Unit,
+    onRetry: (Long) -> Unit,
+    onDelete: (MediaAssetEntity) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val rows by remember { tagging.failures }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    FailureSheet(
+        title = "本机识别失败",
+        subtitle = "已尝试 3 次，不再自动重试。可以单独重试，或直接从相册删除。",
+        rows = rows.map { FailureItem(it.asset, it.attempts, it.lastError) },
+        onRetryAll = onRetryAll,
+        onRetry = onRetry,
+        onDelete = onDelete,
+        onDismiss = onDismiss,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CloudFailureSheet(
+    batchId: Long,
+    cloud: CloudUploadManager,
+    batchError: String?,
+    onRetryAll: () -> Unit,
+    onRetry: (Long) -> Unit,
+    onDelete: (MediaAssetEntity) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val rows by remember(batchId) { cloud.observeFailures(batchId) }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    FailureSheet(
+        title = "云端识别失败",
+        subtitle = if (rows.isEmpty() && batchError != null) {
+            "批次错误：$batchError"
+        } else {
+            "重试只会重新上传这些项的缩略帧。"
+        },
+        rows = rows.map { FailureItem(it.asset, it.attempts, it.lastError) },
+        onRetryAll = onRetryAll,
+        onRetry = onRetry,
+        onDelete = onDelete,
+        onDismiss = onDismiss,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FailureSheet(
+    title: String,
+    subtitle: String,
+    rows: List<FailureItem>,
+    onRetryAll: () -> Unit,
+    onRetry: (Long) -> Unit,
+    onDelete: (MediaAssetEntity) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
+        ) {
+            Text(
+                text = if (rows.isEmpty()) title else "$title · ${rows.size} 项",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            if (rows.isEmpty()) {
+                Text(
+                    text = "没有待处理的失败项。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 32.dp),
+                )
+            } else {
+                LazyColumn(modifier = Modifier.heightIn(max = 430.dp)) {
+                    items(rows, key = { it.asset.id }) { row ->
+                        FailureRow(
+                            item = row,
+                            context = context,
+                            onRetry = { onRetry(row.asset.id) },
+                            onDelete = { onDelete(row.asset) },
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = onDismiss) { Text("关闭") }
+                FilledTonalButton(onClick = onRetryAll, enabled = rows.isNotEmpty()) {
+                    Text("重试失败项")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FailureRow(
+    item: FailureItem,
+    context: Context,
+    onRetry: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        var thumbFailed by remember(item.asset.id) { mutableStateOf(false) }
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (thumbFailed) {
+                // These rows are exactly the media that failed to decode, so a missing
+                // thumbnail is expected; show a type icon instead of an empty square.
+                Icon(
+                    imageVector = if (item.asset.mediaType == MediaType.VIDEO.value) {
+                        Icons.Outlined.Movie
+                    } else {
+                        Icons.Outlined.BrokenImage
+                    },
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.outline,
+                    modifier = Modifier.size(22.dp),
+                )
+            } else {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(item.asset.uri)
+                        .crossfade(120)
+                        .memoryCacheKey("${item.asset.id}-${item.asset.dateModifiedMs}")
+                        .build(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    onError = { thumbFailed = true },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 12.dp),
+        ) {
+            Text(
+                text = item.asset.displayName,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = item.error?.ifBlank { null } ?: "未知原因",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
+                ) {
+                    Text(
+                        text = "处理失败",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+                Text(
+                    text = " · 已尝试 ${item.attempts.coerceAtLeast(1)} 次",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        TextButton(onClick = onRetry) { Text("重试") }
+        TextButton(onClick = onDelete) {
+            Text("删除", color = MaterialTheme.colorScheme.error)
         }
     }
 }

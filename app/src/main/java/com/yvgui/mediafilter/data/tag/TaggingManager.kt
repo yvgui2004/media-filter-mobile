@@ -8,6 +8,7 @@ import com.yvgui.mediafilter.data.db.AppDatabase
 import com.yvgui.mediafilter.data.db.AssetTagEntity
 import com.yvgui.mediafilter.data.db.BuiltInTags
 import com.yvgui.mediafilter.data.db.MediaAssetEntity
+import com.yvgui.mediafilter.data.db.SystemTags
 import com.yvgui.mediafilter.data.db.TagJobEntity
 import com.yvgui.mediafilter.domain.model.MediaType
 import com.yvgui.mediafilter.domain.tag.TagJobState
@@ -59,10 +60,11 @@ class TaggingManager(context: Context) {
 
     val state: StateFlow<TaggingState> = combine(
         dao.observeCounts(),
+        dao.observePermanentFailureCount(),
         _running,
         _paused,
         _lastError,
-    ) { counts, running, paused, error ->
+    ) { counts, permanent, running, paused, error ->
         TaggingState(
             running = running,
             paused = paused,
@@ -70,6 +72,7 @@ class TaggingManager(context: Context) {
             active = counts.active,
             done = counts.done,
             failed = counts.failed,
+            permanentFailed = permanent,
             total = counts.total,
             lastError = error,
         )
@@ -78,6 +81,9 @@ class TaggingManager(context: Context) {
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = TaggingState(),
     )
+
+    /** Rows behind the task-center failure sheet; only collected while it is open. */
+    val failures = dao.observeFailures()
 
     @Synchronized
     fun start(force: Boolean = false) {
@@ -91,7 +97,7 @@ class TaggingManager(context: Context) {
                 db.withTransaction {
                     dao.resetInterruptedAssets()
                     dao.resetInterruptedJobs(System.currentTimeMillis())
-                    dao.upsertTags(BuiltInTags.ALL)
+                    dao.upsertTags(BuiltInTags.ALL + SystemTags.ALL)
                 }
                 val total = dao.activeCount()
                 if (dao.nextAsset(System.currentTimeMillis()) == null && dao.nextRetryAt() == null) {
@@ -121,8 +127,21 @@ class TaggingManager(context: Context) {
     fun retryFailed() {
         scope.launch {
             db.withTransaction {
+                dao.clearProcessFailedOnFailed()
                 dao.resetFailedAssets()
                 dao.resetFailedJobs(System.currentTimeMillis())
+            }
+            start(force = true)
+        }
+    }
+
+    /** Manual per-item retry: clears the status tag and re-queues the asset. */
+    fun retryFailedAsset(assetId: Long) {
+        scope.launch {
+            db.withTransaction {
+                dao.deleteAssetTags(listOf(assetId), SystemTags.PROCESS_FAILED)
+                dao.resetFailedAsset(assetId)
+                dao.resetFailedJob(assetId, System.currentTimeMillis())
             }
             start(force = true)
         }
@@ -206,6 +225,7 @@ class TaggingManager(context: Context) {
         val now = System.currentTimeMillis()
         db.withTransaction {
             dao.clearLocalTags(asset.id)
+            dao.deleteAssetTags(listOf(asset.id), SystemTags.PROCESS_FAILED)
             if (result.hits.isNotEmpty()) {
                 dao.upsertAssetTags(
                     result.hits.map { hit ->
@@ -247,6 +267,20 @@ class TaggingManager(context: Context) {
                     updatedAtMs = now,
                 ),
             )
+            if (job.attempts >= MAX_ATTEMPTS) {
+                // Third failure: stop retrying and mark the asset for the failure list.
+                dao.upsertAssetTags(
+                    listOf(
+                        AssetTagEntity(
+                            assetId = asset.id,
+                            tagId = SystemTags.PROCESS_FAILED,
+                            source = TagSource.SYSTEM,
+                            confidence = null,
+                            createdAtMs = now,
+                        ),
+                    ),
+                )
+            }
         }
         logFailure(asset, safeMessage, started)
     }
@@ -278,6 +312,7 @@ class TaggingManager(context: Context) {
     private companion object {
         const val TAG = "TaggingManager"
         const val WORKERS = 2
+        const val MAX_ATTEMPTS = 3
         const val IMAGE_TIMEOUT_MS = 30_000L
         const val VIDEO_TIMEOUT_MS = 60_000L
         const val MIN_RETRY_WAIT_MS = 1_000L

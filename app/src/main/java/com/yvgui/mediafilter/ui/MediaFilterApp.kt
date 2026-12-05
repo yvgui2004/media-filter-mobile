@@ -367,6 +367,7 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                                     onGoGallery = {
                                         scope.launch { pagerState.animateScrollToPage(0) }
                                     },
+                                    onDeleteAssets = { assets -> deleteAssets(assets) },
                                 )
                             }
                         }

@@ -21,6 +21,7 @@ import com.yvgui.mediafilter.data.db.AppDatabase
 import com.yvgui.mediafilter.data.db.AssetTagEntity
 import com.yvgui.mediafilter.data.db.BuiltInTags
 import com.yvgui.mediafilter.data.db.MediaAssetEntity
+import com.yvgui.mediafilter.data.db.SystemTags
 import com.yvgui.mediafilter.data.db.TagEntity
 import com.yvgui.mediafilter.domain.cloud.CLOUD_BATCH_HARD_CAP
 import com.yvgui.mediafilter.domain.cloud.CLOUD_MIXED_CONFIDENCE_THRESHOLD
@@ -141,6 +142,7 @@ class CloudUploadManager(context: Context) {
         createChannel()
         registerNetworkCallback()
         scope.launch {
+            taggingDao.upsertTags(SystemTags.ALL)
             dao.resetRunningItems(System.currentTimeMillis())
             dao.resetRunningBatches()
             cleanupLegacyCache()
@@ -316,12 +318,37 @@ class CloudUploadManager(context: Context) {
             if (batch.status !in CloudBatchStatus.FINISHED) return@launch
             val now = System.currentTimeMillis()
             db.withTransaction {
+                val failedIds = dao.failedAssetIds(batchId)
+                if (failedIds.isNotEmpty()) {
+                    taggingDao.deleteAssetTags(failedIds, SystemTags.PROCESS_FAILED)
+                }
                 dao.resetFailedItems(batchId, now)
                 dao.markConfirmed(batchId)
             }
             startWorker()
         }
     }
+
+    /** Per-item retry from the failure list: re-queues one item and clears its tag. */
+    fun retryFailedItem(batchId: Long, assetId: Long) {
+        pauseRequestedFor = null
+        cancelRequestedFor = null
+        scope.launch {
+            if (dao.activeBatch() != null) return@launch
+            val batch = dao.getBatch(batchId) ?: return@launch
+            if (batch.status !in CloudBatchStatus.FINISHED) return@launch
+            val now = System.currentTimeMillis()
+            db.withTransaction {
+                taggingDao.deleteAssetTags(listOf(assetId), SystemTags.PROCESS_FAILED)
+                dao.resetFailedItem(batchId, assetId, now)
+                dao.markConfirmed(batchId)
+            }
+            startWorker()
+        }
+    }
+
+    /** Rows behind the cloud failure sheet; only collected while it is open. */
+    fun observeFailures(batchId: Long) = dao.observeFailures(batchId)
 
     suspend fun remove(batchId: Long) {
         if (dao.activeBatch()?.id == batchId) return
@@ -430,13 +457,18 @@ class CloudUploadManager(context: Context) {
                     throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "Thumbnail failed for asset ${asset.id}", e)
-                    dao.markItemFailed(
-                        batchId,
-                        item.assetId,
-                        "无法读取缩略帧",
-                        0L,
-                        System.currentTimeMillis(),
-                    )
+                    db.withTransaction {
+                        dao.markItemFailed(
+                            batchId,
+                            item.assetId,
+                            "无法读取缩略帧",
+                            0L,
+                            System.currentTimeMillis(),
+                        )
+                        // Decoding failed permanently for this media: keep it out of future
+                        // batches and surface it in the failure list until manually retried.
+                        markProcessFailed(asset.id)
+                    }
                     publishProgress(batchId, bytesSent)
                     continue
                 }
@@ -515,6 +547,8 @@ class CloudUploadManager(context: Context) {
                 val response = result
                 if (response != null) {
                     writeCloudTags(asset.id, response.tags, System.currentTimeMillis())
+                    // A successful retry clears a previous 「处理失败」 mark.
+                    taggingDao.deleteAssetTags(listOf(asset.id), SystemTags.PROCESS_FAILED)
                     val usage = response.usage ?: CloudUsage()
                     dao.markItemDone(
                         batchId,
@@ -527,13 +561,18 @@ class CloudUploadManager(context: Context) {
                         System.currentTimeMillis(),
                     )
                 } else {
-                    dao.markItemFailed(
-                        batchId,
-                        item.assetId,
-                        failure ?: "云端请求失败",
-                        lastDurationMs,
-                        System.currentTimeMillis(),
-                    )
+                    db.withTransaction {
+                        dao.markItemFailed(
+                            batchId,
+                            item.assetId,
+                            failure ?: "云端请求失败",
+                            lastDurationMs,
+                            System.currentTimeMillis(),
+                        )
+                        if (attempts >= CloudRetry.MAX_ATTEMPTS) {
+                            markProcessFailed(asset.id)
+                        }
+                    }
                 }
                 publishProgress(batchId, bytesSent)
                 if (pauseRequestedFor == batchId) {
@@ -667,6 +706,21 @@ class CloudUploadManager(context: Context) {
         }
         if (cancelRequestedFor == batchId) cancelRequestedFor = null
         _activity.value = null
+    }
+
+    /** Writes the app-owned status tag; the tag row is seeded in [init] and by migration. */
+    private suspend fun markProcessFailed(assetId: Long, now: Long = System.currentTimeMillis()) {
+        taggingDao.upsertAssetTags(
+            listOf(
+                AssetTagEntity(
+                    assetId = assetId,
+                    tagId = SystemTags.PROCESS_FAILED,
+                    source = TagSource.SYSTEM,
+                    confidence = null,
+                    createdAtMs = now,
+                ),
+            ),
+        )
     }
 
     private suspend fun writeCloudTags(assetId: Long, tags: List<CloudTag>, now: Long) {

@@ -2,6 +2,7 @@ package com.yvgui.mediafilter.data.db
 
 import androidx.room.ColumnInfo
 import androidx.room.Dao
+import androidx.room.Embedded
 import androidx.room.Query
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
@@ -12,6 +13,13 @@ data class TagCounts(
     @ColumnInfo(name = "done") val done: Int,
     @ColumnInfo(name = "failed") val failed: Int,
     @ColumnInfo(name = "total") val total: Int,
+)
+
+/** One permanently failed asset with the reason kept on its tag_job row. */
+data class LocalFailureRow(
+    @Embedded val asset: MediaAssetEntity,
+    @ColumnInfo(name = "attempts") val attempts: Int,
+    @ColumnInfo(name = "last_error") val lastError: String?,
 )
 
 @Dao
@@ -125,4 +133,52 @@ interface TaggingDao {
         """,
     )
     suspend fun resetFailedJobs(now: Long)
+
+    /** Permanently failed assets (attempts exhausted), newest first, with their reason. */
+    @Query(
+        """
+        SELECT a.*, COALESCE(j.attempts, 0) AS attempts, j.last_error AS last_error
+        FROM media_asset a
+        LEFT JOIN tag_job j ON j.asset_id = a.id
+        WHERE a.deleted_at_ms IS NULL AND a.tag_status = 3
+          AND COALESCE(j.attempts, 0) >= 3
+        ORDER BY a.tagged_at_ms DESC, a.id DESC
+        """,
+    )
+    fun observeFailures(): Flow<List<LocalFailureRow>>
+
+    /** Failed assets whose retries are exhausted; drives the failure-list entry point. */
+    @Query(
+        """
+        SELECT COUNT(*) FROM media_asset a
+        LEFT JOIN tag_job j ON j.asset_id = a.id
+        WHERE a.deleted_at_ms IS NULL AND a.tag_status = 3
+          AND COALESCE(j.attempts, 0) >= 3
+        """,
+    )
+    fun observePermanentFailureCount(): Flow<Int>
+
+    @Query("DELETE FROM asset_tag WHERE tag_id = :tagId AND asset_id IN (:assetIds)")
+    suspend fun deleteAssetTags(assetIds: List<Long>, tagId: String)
+
+    @Query(
+        """
+        DELETE FROM asset_tag
+        WHERE tag_id = 'process_failed'
+          AND asset_id IN (SELECT id FROM media_asset WHERE tag_status = 3)
+        """,
+    )
+    suspend fun clearProcessFailedOnFailed()
+
+    @Query("UPDATE media_asset SET tag_status = 0 WHERE id = :assetId")
+    suspend fun resetFailedAsset(assetId: Long)
+
+    @Query(
+        """
+        UPDATE tag_job
+        SET state = 0, attempts = 0, last_error = NULL, next_retry_ms = NULL, updated_at_ms = :now
+        WHERE asset_id = :assetId
+        """,
+    )
+    suspend fun resetFailedJob(assetId: Long, now: Long)
 }

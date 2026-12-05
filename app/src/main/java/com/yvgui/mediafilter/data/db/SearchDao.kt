@@ -66,7 +66,7 @@ interface SearchDao {
         FROM asset_tag at
         JOIN tag t ON t.id = at.tag_id
         WHERE at.asset_id = :assetId
-        ORDER BY at.confidence DESC
+        ORDER BY CASE WHEN at.source = 4 THEN 0 ELSE 1 END, at.confidence DESC
         """,
     )
     suspend fun getAssetTags(assetId: Long): List<AssetTagRow>

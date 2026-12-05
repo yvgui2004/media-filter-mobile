@@ -555,9 +555,14 @@ private fun InfoPanel(asset: MediaAsset?) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 tags.take(3).forEach { tag ->
-                    val source = if (tag.source == TagSource.CLOUD) " · 云端" else ""
+                    val text = if (tag.source == TagSource.SYSTEM) {
+                        tag.labelZh
+                    } else {
+                        val source = if (tag.source == TagSource.CLOUD) " · 云端" else ""
+                        "${tag.labelZh} · ${(tag.confidence * 100).toInt()}%$source"
+                    }
                     Text(
-                        text = "${tag.labelZh} · ${(tag.confidence * 100).toInt()}%$source",
+                        text = text,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(top = 2.dp),
                     )

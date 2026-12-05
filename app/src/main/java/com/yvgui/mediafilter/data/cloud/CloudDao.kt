@@ -1,10 +1,19 @@
 package com.yvgui.mediafilter.data.cloud
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
+import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.Query
 import com.yvgui.mediafilter.data.db.MediaAssetEntity
 import kotlinx.coroutines.flow.Flow
+
+/** One permanently failed cloud item with its stored error. */
+data class CloudFailureRow(
+    @Embedded val asset: MediaAssetEntity,
+    @ColumnInfo(name = "attempts") val attempts: Int,
+    @ColumnInfo(name = "last_error") val lastError: String?,
+)
 
 @Dao
 interface CloudDao {
@@ -23,6 +32,10 @@ interface CloudDao {
           AND NOT EXISTS (
             SELECT 1 FROM asset_tag c
             WHERE c.asset_id = a.id AND c.source = 2
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM asset_tag pf
+            WHERE pf.asset_id = a.id AND pf.tag_id = 'process_failed'
           )
           AND NOT EXISTS (
             SELECT 1 FROM cloud_batch_item ci
@@ -59,6 +72,10 @@ interface CloudDao {
           AND NOT EXISTS (
             SELECT 1 FROM asset_tag c
             WHERE c.asset_id = a.id AND c.source = 2
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM asset_tag pf
+            WHERE pf.asset_id = a.id AND pf.tag_id = 'process_failed'
           )
           AND NOT EXISTS (
             SELECT 1 FROM cloud_batch_item ci
@@ -231,6 +248,31 @@ interface CloudDao {
 
     @Query("UPDATE cloud_batch_item SET state = 0, attempts = 0, last_error = NULL, tag_count = 0, prompt_tokens = 0, completion_tokens = 0, total_tokens = 0, duration_ms = 0, updated_at_ms = :now WHERE batch_id = :batchId AND state = 3")
     suspend fun resetFailedItems(batchId: Long, now: Long)
+
+    @Query(
+        """
+        UPDATE cloud_batch_item
+        SET state = 0, attempts = 0, last_error = NULL, tag_count = 0,
+            prompt_tokens = 0, completion_tokens = 0, total_tokens = 0,
+            duration_ms = 0, updated_at_ms = :now
+        WHERE batch_id = :batchId AND asset_id = :assetId AND state = 3
+        """,
+    )
+    suspend fun resetFailedItem(batchId: Long, assetId: Long, now: Long)
+
+    @Query("SELECT asset_id FROM cloud_batch_item WHERE batch_id = :batchId AND state = 3")
+    suspend fun failedAssetIds(batchId: Long): List<Long>
+
+    @Query(
+        """
+        SELECT a.*, i.attempts AS attempts, i.last_error AS last_error
+        FROM cloud_batch_item i
+        JOIN media_asset a ON a.id = i.asset_id
+        WHERE i.batch_id = :batchId AND i.state = 3 AND a.deleted_at_ms IS NULL
+        ORDER BY i.updated_at_ms DESC, a.id DESC
+        """,
+    )
+    fun observeFailures(batchId: Long): Flow<List<CloudFailureRow>>
 
     @Query("UPDATE cloud_batch SET status = 3, last_error = '应用重启，已暂停' WHERE status = 2")
     suspend fun resetRunningBatches()

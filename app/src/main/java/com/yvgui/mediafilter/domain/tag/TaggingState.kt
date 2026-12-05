@@ -19,6 +19,9 @@ object TagSource {
     const val LOCAL = 1
     const val CLOUD = 2
     const val USER = 3
+
+    /** App-written status tag such as 「处理失败」; not a recognition result. */
+    const val SYSTEM = 4
 }
 
 data class TaggingState(
@@ -28,6 +31,7 @@ data class TaggingState(
     val active: Int = 0,
     val done: Int = 0,
     val failed: Int = 0,
+    val permanentFailed: Int = 0,
     val total: Int = 0,
     val lastError: String? = null,
 ) {
