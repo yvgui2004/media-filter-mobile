@@ -114,7 +114,8 @@ CloudUploadManager（单 worker，StateFlow 只放瞬时进度）
 | 费用估算 | 填入 2 / 8 元每百万 tokens 后，完成卡片显示「参考费用 ¥0.032 · 平均 30 ms/项」；单价快照写入批次，改设置不影响历史批次 |
 | 供应商预设 | 点 DeepSeek 后自动填 `https://api.deepseek.com` + `deepseek-flash`，并显示模型候选；通义千问 / 智谱 / OpenAI 同样生效 |
 | `content` 对象 | mock 返回 `{"text": "<json>"}`，17 项批次 16 成功（1 个 FFV1），确认兼容分支生效 |
-| 视频兜底 | 模拟器 x86_64 无 FFmpeg 原生库，FFV1 仍失败并落「无法读取缩略帧」，未崩溃；arm64 真机待验 |
+| 视频兜底（模拟器） | 模拟器 x86_64 无 FFmpeg 原生库，FFV1 仍失败并落「无法读取缩略帧」，未崩溃 |
+| 视频兜底（真机） | vivo V2405A（arm64）：平台 `MediaMetadataRetriever` 读不到 FFV1 时长，转 FFmpegKit 成功抽出 30% / 70% 两帧（320×240 → JPEG）；20 项批次中该视频请求带 2 个 `image_url`，条目完成。期间发现并修复 SAF 读参数复用导致第二帧立即失败（rc=1）的问题，改为每帧重新取句柄 |
 
 ## 5. 测试
 
@@ -129,5 +130,5 @@ CloudUploadManager（单 worker，StateFlow 只放瞬时进度）
 - 真实供应商目前只联调过 DeepSeek（`deepseek-flash`，图片走 `image_url` 数据帧）；其他服务商的字段差异（如要求公网图片 URL、单独的鉴权头）未逐一覆盖；`content` 对象与 `input/output_tokens` 已按兼容分支处理。
 - 费用是按用户填写的单价估算的参考值，不代表供应商账单；未填单价时只显示 tokens。响应没有 `usage` 时批次不显示用量。
 - 云端返回空标签时条目记为成功但不写标签，素材仍留在候选集，可换模型后重试。
-- 视频只取两帧，快速剪辑或画面剧烈变化的视频可能漏标；FFmpeg 兜底只在 arm64 真机可用，x86 模拟器仍会报「无法读取缩略帧」。
+- 视频只取两帧，快速剪辑或画面剧烈变化的视频可能漏标；FFmpeg 兜底只在 arm64 真机可用（vivo V2405A 已用 FFV1 验证两帧），x86 模拟器仍会报「无法读取缩略帧」。
 - 「仅 Wi-Fi」与断网暂停依赖 `ConnectivityManager` 回调；模拟器上用慢请求与进程重启覆盖了主要路径，未单独模拟 Wi-Fi/移动网络切换。

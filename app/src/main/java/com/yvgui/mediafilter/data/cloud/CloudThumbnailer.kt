@@ -119,13 +119,15 @@ class CloudThumbnailer(context: Context) {
     /** Extracts the same two fractions through FFmpeg, then deletes the temp JPEGs. */
     private fun ffmpegVideoFrames(uri: Uri, durationHint: Long?): List<ByteArray>? {
         val duration = durationHint?.takeIf { it > 0 } ?: 1_000L
-        val input = runCatching {
-            FFmpegKitConfig.getSafParameterForRead(appContext, uri)
-        }.getOrNull() ?: return null
         val cache = File(appContext.cacheDir, "cloud").apply { mkdirs() }
         val result = ArrayList<ByteArray>(2)
         try {
             for (fraction in VIDEO_FRACTIONS) {
+                // A SAF read parameter is bound to one session; reusing it makes the
+                // second session fail immediately, so open a fresh handle per frame.
+                val input = runCatching {
+                    FFmpegKitConfig.getSafParameterForRead(appContext, uri)
+                }.getOrNull() ?: return null
                 val out = File.createTempFile("frame_", ".jpg", cache)
                 val seconds = String.format(Locale.US, "%.3f", duration * fraction / 1000.0)
                 val session = FFmpegKit.executeWithArguments(
