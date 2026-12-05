@@ -35,6 +35,8 @@ import com.yvgui.mediafilter.domain.cloud.CloudRequestException
 import com.yvgui.mediafilter.domain.cloud.CloudRetry
 import com.yvgui.mediafilter.domain.cloud.CloudRetryableException
 import com.yvgui.mediafilter.domain.cloud.CloudTag
+import com.yvgui.mediafilter.domain.cloud.CloudTagResult
+import com.yvgui.mediafilter.domain.cloud.CloudUsage
 import com.yvgui.mediafilter.domain.tag.TagSource
 import java.io.File
 import java.security.MessageDigest
@@ -159,6 +161,10 @@ class CloudUploadManager(context: Context) {
         if (!enabled) scope.launch { maybeResumePaused() }
     }
 
+    fun setPricing(inputPerMillion: Double, outputPerMillion: Double) {
+        configStore.setPricing(inputPerMillion, outputPerMillion)
+    }
+
     fun saveApiKey(key: String): Result<Unit> = configStore.saveApiKey(key)
 
     fun clearApiKey() = configStore.clearApiKey()
@@ -245,6 +251,9 @@ class CloudUploadManager(context: Context) {
                     createdAtMs = now,
                     confirmedAtMs = now,
                     itemCount = targets.size,
+                    model = cfg.model,
+                    inputPricePerM = cfg.inputPricePerM,
+                    outputPricePerM = cfg.outputPricePerM,
                 ),
             )
             dao.insertItems(
@@ -400,6 +409,7 @@ class CloudUploadManager(context: Context) {
                         batchId,
                         item.assetId,
                         "文件已删除",
+                        0L,
                         System.currentTimeMillis(),
                     )
                     publishProgress(batchId, bytesSent)
@@ -424,6 +434,7 @@ class CloudUploadManager(context: Context) {
                         batchId,
                         item.assetId,
                         "无法读取缩略帧",
+                        0L,
                         System.currentTimeMillis(),
                     )
                     publishProgress(batchId, bytesSent)
@@ -431,9 +442,10 @@ class CloudUploadManager(context: Context) {
                 }
                 val frameBytes = frames.sumOf { it.size.toLong() }
                 var attempts = item.attempts
-                var tags: List<CloudTag>? = null
+                var result: CloudTagResult? = null
                 var failure: String? = null
                 var fatal = false
+                var lastDurationMs = 0L
 
                 while (attempts < CloudRetry.MAX_ATTEMPTS) {
                     if (cancelRequestedFor == batchId) {
@@ -441,8 +453,9 @@ class CloudUploadManager(context: Context) {
                         return
                     }
                     attempts += 1
+                    val requestStarted = System.currentTimeMillis()
                     try {
-                        tags = withContext(Dispatchers.IO) {
+                        result = withContext(Dispatchers.IO) {
                             client.requestTags(
                                 endpoint = cfg.endpoint,
                                 model = cfg.model,
@@ -451,15 +464,18 @@ class CloudUploadManager(context: Context) {
                                 vocabulary = vocabulary,
                             )
                         }
+                        lastDurationMs = System.currentTimeMillis() - requestStarted
                         bytesSent += frameBytes
                         break
                     } catch (e: CloudConfigException) {
+                        lastDurationMs = System.currentTimeMillis() - requestStarted
                         bytesSent += frameBytes
                         val message = e.message ?: "云端配置无效"
                         dao.markItemFailed(
                             batchId,
                             item.assetId,
                             message,
+                            lastDurationMs,
                             System.currentTimeMillis(),
                         )
                         publishProgress(batchId, bytesSent)
@@ -467,10 +483,12 @@ class CloudUploadManager(context: Context) {
                         failure = message
                         break
                     } catch (e: CloudParseException) {
+                        lastDurationMs = System.currentTimeMillis() - requestStarted
                         bytesSent += frameBytes
                         failure = e.message ?: "云端返回无法解析"
                         break
                     } catch (e: CloudRetryableException) {
+                        lastDurationMs = System.currentTimeMillis() - requestStarted
                         bytesSent += frameBytes
                         failure = e.message ?: "云端请求失败"
                         dao.updateItemAttempts(
@@ -494,12 +512,18 @@ class CloudUploadManager(context: Context) {
                     failBatch(batchId, failure ?: "云端配置无效", bytesSent)
                     return
                 }
-                if (tags != null) {
-                    writeCloudTags(asset.id, tags, System.currentTimeMillis())
+                val response = result
+                if (response != null) {
+                    writeCloudTags(asset.id, response.tags, System.currentTimeMillis())
+                    val usage = response.usage ?: CloudUsage()
                     dao.markItemDone(
                         batchId,
                         item.assetId,
-                        tags.size,
+                        response.tags.size,
+                        usage.promptTokens,
+                        usage.completionTokens,
+                        usage.totalTokens,
+                        lastDurationMs,
                         System.currentTimeMillis(),
                     )
                 } else {
@@ -507,6 +531,7 @@ class CloudUploadManager(context: Context) {
                         batchId,
                         item.assetId,
                         failure ?: "云端请求失败",
+                        lastDurationMs,
                         System.currentTimeMillis(),
                     )
                 }
@@ -518,13 +543,24 @@ class CloudUploadManager(context: Context) {
             }
 
             val counts = dao.counts(batchId)
+            val usage = dao.usage(batchId)
             val error = if (counts.failed > 0) dao.firstItemError(batchId) else null
             val status = if (counts.done == 0 && counts.failed > 0) {
                 CloudBatchStatus.FAILED
             } else {
                 CloudBatchStatus.DONE
             }
-            dao.updateProgress(batchId, counts.done, counts.failed, bytesSent, error)
+            dao.updateProgress(
+                batchId,
+                counts.done,
+                counts.failed,
+                bytesSent,
+                usage.promptTokens,
+                usage.completionTokens,
+                usage.totalTokens,
+                usage.durationMs,
+                error,
+            )
             dao.finishBatch(batchId, status, error, System.currentTimeMillis())
             notifyFinished(batchId)
         } catch (e: CancellationException) {
@@ -567,8 +603,19 @@ class CloudUploadManager(context: Context) {
 
     private suspend fun publishProgress(batchId: Long, bytesSent: Long) {
         val counts = dao.counts(batchId)
+        val usage = dao.usage(batchId)
         val error = dao.firstItemError(batchId)
-        dao.updateProgress(batchId, counts.done, counts.failed, bytesSent, error)
+        dao.updateProgress(
+            batchId,
+            counts.done,
+            counts.failed,
+            bytesSent,
+            usage.promptTokens,
+            usage.completionTokens,
+            usage.totalTokens,
+            usage.durationMs,
+            error,
+        )
         _activity.update {
             it?.copy(done = counts.done, failed = counts.failed, bytesSent = bytesSent)
         }
@@ -586,9 +633,20 @@ class CloudUploadManager(context: Context) {
 
     private suspend fun failBatch(batchId: Long, message: String, bytesSent: Long) {
         val counts = dao.counts(batchId)
+        val usage = dao.usage(batchId)
         val now = System.currentTimeMillis()
         db.withTransaction {
-            dao.updateProgress(batchId, counts.done, counts.failed, bytesSent, message)
+            dao.updateProgress(
+                batchId,
+                counts.done,
+                counts.failed,
+                bytesSent,
+                usage.promptTokens,
+                usage.completionTokens,
+                usage.totalTokens,
+                usage.durationMs,
+                message,
+            )
             dao.finishBatch(batchId, CloudBatchStatus.FAILED, message, now)
         }
         _activity.value = null

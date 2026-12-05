@@ -80,6 +80,8 @@ import com.yvgui.mediafilter.data.process.ProcessTaskEntity
 import com.yvgui.mediafilter.domain.cloud.CloudBatchStatus
 import com.yvgui.mediafilter.domain.cloud.CloudEndpoint
 import com.yvgui.mediafilter.domain.cloud.CloudMode
+import com.yvgui.mediafilter.domain.cloud.CloudPricing
+import com.yvgui.mediafilter.domain.cloud.CloudUsage
 import com.yvgui.mediafilter.domain.model.MediaType
 import com.yvgui.mediafilter.domain.process.PauseReason
 import com.yvgui.mediafilter.domain.process.ProcessActivity
@@ -1134,10 +1136,36 @@ private fun CloudFinishedCard(
             pillColor = pillColor,
             pillContainer = pillContainer,
         )
+        val usage = CloudUsage(batch.promptTokens, batch.completionTokens, batch.totalTokens)
+        val usageLine = if (usage.totalTokens > 0) {
+            buildString {
+                append(formatTokens(usage.totalTokens)).append(" tokens")
+                if (usage.promptTokens > 0 || usage.completionTokens > 0) {
+                    append("（↑").append(formatTokens(usage.promptTokens))
+                    append(" ↓").append(formatTokens(usage.completionTokens)).append("）")
+                }
+                CloudPricing(batch.inputPricePerM, batch.outputPricePerM)
+                    .estimate(usage)
+                    ?.let { append(" · 参考费用 ").append(formatCost(it)) }
+                if (batch.uploadedItems + batch.failedItems > 0 && batch.durationMs > 0) {
+                    append(" · 平均 ")
+                        .append(
+                            formatSeconds(
+                                batch.durationMs / (batch.uploadedItems + batch.failedItems),
+                            ),
+                        )
+                }
+            }
+        } else {
+            null
+        }
         if (failed) {
             TaskFootNote(batch.lastError ?: "云端请求失败")
         } else if (done && batch.failedItems > 0) {
-            TaskFootNote("${batch.failedItems} 项失败 · ${batch.lastError ?: "可单独重试"}")
+            val base = "${batch.failedItems} 项失败 · ${batch.lastError ?: "可单独重试"}"
+            TaskFootNote(if (usageLine != null) "$base\n$usageLine" else base)
+        } else if (usageLine != null) {
+            TaskFootNote(usageLine)
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1311,3 +1339,18 @@ private fun formatTaskTime(ms: Long?): String {
     val pattern = if (isToday(ms)) "今天 HH:mm" else "MM-dd HH:mm"
     return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(ms))
 }
+
+private fun formatTokens(count: Int): String = String.format(Locale.CHINA, "%,d", count)
+
+private fun formatCost(cost: Double): String = when {
+    cost >= 1 -> String.format(Locale.CHINA, "¥%.2f", cost)
+    cost >= 0.01 -> String.format(Locale.CHINA, "¥%.3f", cost)
+    else -> String.format(Locale.CHINA, "¥%.4f", cost)
+}
+
+private fun formatSeconds(ms: Long): String =
+    if (ms < 1_000) {
+        "$ms ms/项"
+    } else {
+        String.format(Locale.CHINA, "%.1f s/项", ms / 1000.0)
+    }

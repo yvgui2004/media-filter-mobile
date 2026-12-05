@@ -172,7 +172,7 @@ fun UploadConfirmSheet(
                     )
                     Spacer(Modifier.size(8.dp))
                     Text(
-                        text = "原图、位置与文件名不会上传；缩略帧只在内存中生成并发送，不写入磁盘。",
+                        text = "原图、位置与文件名不会上传；缩略帧正常只在内存中生成并发送。平台无法解码的视频会临时写一帧到应用缓存，读取后立即删除。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

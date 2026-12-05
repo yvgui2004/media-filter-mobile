@@ -1,6 +1,6 @@
 # 阶段 E · 云端打标
 
-- 状态：**已完成；MuMu Nx 模拟器验收、真实供应商（DeepSeek）联调通过；vivo V2405A 真机安装检查**
+- 状态：**已完成；MuMu Nx 模拟器验收、真实供应商（DeepSeek）联调通过；vivo V2405A 真机安装检查。0.4.0 补齐用量/费用、供应商预设与视频抽帧兜底**
 - 日期：2026-12-05
 - 设备：MuMu Nx（Android 15 / API 35，1260×2800，x86_64 + ARM 转译）；vivo V2405A（Android 17 / API 37，arm64，1260×2800）
 - 关联：[`STAGE-E-DESIGN.md`](STAGE-E-DESIGN.md)、[`STAGE-D.md`](STAGE-D.md)
@@ -17,12 +17,15 @@
 | 上传单位 | 照片 1 帧；视频取 30% 与 70% 两帧，同一请求内两个 `image_url` |
 | 缩略帧 | 长边 768 px、JPEG q80，超 150 KB 逐级降质，最低 q50；只在内存生成，不写磁盘 |
 | 确认 | 每一批都必须确认，不可关闭；每批最多 20 项（硬上限 50）；点「查看并确认」立即弹出确认页，候选读取期间显示骨架与「正在读取候选…」，按钮禁用；读取完成后显示缩略图、项数、帧数与体积区间（0.3.1） |
-| 配置 | 模式、端点、模型、API Key、仅 Wi-Fi；端点校验（非本机必须 HTTPS）；测试连接显示耗时与错误 |
+| 配置 | 模式、端点、模型、API Key、仅 Wi-Fi；端点校验（非本机必须 HTTPS）；测试连接显示耗时与错误；DeepSeek / 通义千问 / 智谱 GLM / OpenAI 预设一键填端点与模型（0.4.0） |
+| 用量与费用 | 解析响应 `usage`（兼容 `input_tokens` / `output_tokens`），按批次汇总 tokens 与每项请求耗时；可选填输入/输出单价（元/百万 tokens），批次卡片显示参考费用（0.4.0） |
+| 供应商兼容 | `content` 支持字符串、文本分片数组与 `{"text": ...}` 对象；未知端点仍可手动填写（0.4.0） |
+| 视频兜底 | 平台 `MediaMetadataRetriever` 失败后改用 FFmpegKit 抽帧（临时 JPEG 读取后即删），覆盖 FFV1 等平台不支持的编码；FFmpeg 原生库仅 arm64（0.4.0） |
 | API Key | Android Keystore AES-256-GCM 加密，密文与 IV 长度写入 SharedPreferences，界面只显示末四位，不写日志 |
 | 自定义标签 | 最多 10 个、每个 20 字；进入提示词白名单；删除只影响后续识别，历史标签保留 |
 | 提示词 | 内置 8 类中文标签（人物、屏幕、电脑、手机、食物、猫、狗、车）+ 自定义标签；返回 JSON 只接受白名单内标签 |
 | 响应解析 | 兼容纯 JSON、代码围栏、夹在散文里的 JSON；置信度 0–1 或百分数归一；< 0.5 丢弃；每名取最高；最多 5 个；HTTP 非 2xx 时带上游 `error.message`（≤160 字）便于排查 |
-| 持久化 | Room v8：`cloud_batch` / `cloud_batch_item`（v7 建表），v8 为候选排序与条目查询补索引 `media_asset(date_added_ms, date_taken_ms, id)`、`cloud_batch_item(asset_id, state)` |
+| 持久化 | Room v9：`cloud_batch` / `cloud_batch_item`（v7 建表），v8 为候选排序与条目查询补索引，v9 增加 model、tokens、duration、单价快照列 |
 | 执行 | 单 worker 串行上传；暂停/继续/取消/重试；可重试错误按 2s / 8s 退避，最多 3 次尝试；配置类错误立即终止整批 |
 | 恢复 | 应用重启时把 RUNNING 批次改为 PAUSED（「应用重启，已暂停」），运行中的条目回队列；无网络暂停，恢复网络或关闭仅 Wi-Fi 后自动继续 |
 | 标签合并 | 云端标签写入 `asset_tag`（`source=2`），搜索计数、智能相册、信息面板与本地标签同源；信息面板标「云端」并显示置信度 |
@@ -40,7 +43,7 @@ TaskCenterScreen ──previewCandidates──▶ CloudDao.candidates（Room SQL
         ▼
 CloudUploadManager（单 worker，StateFlow 只放瞬时进度）
         │
-        ├─ CloudThumbnailer：ImageDecoder / MediaMetadataRetriever → JPEG（内存）
+        ├─ CloudThumbnailer：ImageDecoder / MediaMetadataRetriever / FFmpegKit → JPEG
         ├─ CloudClient：HttpURLConnection（超时/状态码/中断）
         ├─ CloudPrompt：提示词构建 + 白名单解析
         └─ CloudDao：批次/条目状态机 + asset_tag 写入
@@ -49,7 +52,7 @@ CloudUploadManager（单 worker，StateFlow 只放瞬时进度）
 - 批次与条目状态全部落 Room，暂停/取消置标志位；取消时 `client.abort()` 断开在途连接，未发送的帧直接丢弃。
 - 暂停是「完成当前项再停」：在途请求返回后先写完该条，再在下一项开始前暂停；取消则立即断开。
 - 标签写入与条目完成在同一事务里，避免「标签已写、条目未完成」的重复上传。
-- 缩略帧不落盘（设计稿写的是 `cache/cloud/<batchId>`，实现改为纯内存，更安全，界面文案同步为「不写入磁盘」）。
+- 缩略帧默认纯内存生成（设计稿写的是 `cache/cloud/<batchId>`）；只有平台解码失败、走 FFmpeg 兜底时，临时 JPEG 会写入 `cache/cloud` 并在读取后立即删除。
 
 ## 3. 请求与提示词
 
@@ -103,15 +106,28 @@ CloudUploadManager（单 worker，StateFlow 只放瞬时进度）
 | 标签写入 | 云端标签 `屏幕 9`、`食物 3`、`手机 1`；`asset_tag.source=2`，信息面板显示「· 云端」 |
 | 混合模式 | 切到混合后待确认 11 项（无云端标签且本地置信度 < 0.35 的照片），确认页正常显示 11 项预览 |
 
+### 4.2 0.4.0（MuMu Nx，本地 mock 返回 usage）
+
+| 场景 | 结果 |
+|---|---|
+| 用量汇总 | 20 项批次：15 成功 / 5 失败（4 个已删除的旧 MediaStore 条目、1 个 FFV1），13,895 tokens（↑13,220 ↓675），累计请求 604 ms，库内 `cloud_batch` 与条目 sum 一致 |
+| 费用估算 | 填入 2 / 8 元每百万 tokens 后，完成卡片显示「参考费用 ¥0.032 · 平均 30 ms/项」；单价快照写入批次，改设置不影响历史批次 |
+| 供应商预设 | 点 DeepSeek 后自动填 `https://api.deepseek.com` + `deepseek-flash`，并显示模型候选；通义千问 / 智谱 / OpenAI 同样生效 |
+| `content` 对象 | mock 返回 `{"text": "<json>"}`，17 项批次 16 成功（1 个 FFV1），确认兼容分支生效 |
+| 视频兜底 | 模拟器 x86_64 无 FFmpeg 原生库，FFV1 仍失败并落「无法读取缩略帧」，未崩溃；arm64 真机待验 |
+
 ## 5. 测试
 
 - `CloudPromptTest`（9 项）：白名单去重、纯 JSON / 代码围栏 / 散文提取、白名单过滤与低置信度丢弃、百分数归一、每名取最高且最多 5 个、非法 JSON 返回空、视频提示词。
 - `CloudEndpointTest`（5 项）：HTTPS 与本机 HTTP、拒绝远程 HTTP 与缺 scheme、忽略 query/fragment、只追加一次 `/chat/completions`、退避序列 2s/8s/30s。
+- `CloudUsageTest`（6 项）：`usage` 解析、`input/output_tokens` 别名、total 回退、空 usage、累加、费用估算与未配置返回 null。
+- `CloudPresetsTest`（3 项）：四个预设端点匹配（容忍尾斜杠与 `/chat/completions`）、自定义端点不匹配、默认模型在候选列表内。
 - `./gradlew :app:testDebugUnitTest`、`:app:lintDebug`、`:app:assembleDebug` 通过。
 
 ## 6. 已知边界
 
-- 真实供应商目前只联调过 DeepSeek（`deepseek-flash`，图片走 `image_url` 数据帧）；其他服务商的字段差异（如 content 为对象、要求公网图片 URL）未逐一覆盖。
+- 真实供应商目前只联调过 DeepSeek（`deepseek-flash`，图片走 `image_url` 数据帧）；其他服务商的字段差异（如要求公网图片 URL、单独的鉴权头）未逐一覆盖；`content` 对象与 `input/output_tokens` 已按兼容分支处理。
+- 费用是按用户填写的单价估算的参考值，不代表供应商账单；未填单价时只显示 tokens。响应没有 `usage` 时批次不显示用量。
 - 云端返回空标签时条目记为成功但不写标签，素材仍留在候选集，可换模型后重试。
-- 视频只取两帧，快速剪辑或画面剧烈变化的视频可能漏标；无解码器的视频（如 FFV1）在抽帧阶段失败，可在批次结束后单独重试或移除。
+- 视频只取两帧，快速剪辑或画面剧烈变化的视频可能漏标；FFmpeg 兜底只在 arm64 真机可用，x86 模拟器仍会报「无法读取缩略帧」。
 - 「仅 Wi-Fi」与断网暂停依赖 `ConnectivityManager` 回调；模拟器上用慢请求与进程重启覆盖了主要路径，未单独模拟 Wi-Fi/移动网络切换。

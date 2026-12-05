@@ -129,11 +129,40 @@ interface CloudDao {
     @Query("UPDATE cloud_batch_item SET state = 1, attempts = attempts + 1, updated_at_ms = :now WHERE batch_id = :batchId AND asset_id = :assetId")
     suspend fun markItemRunning(batchId: Long, assetId: Long, now: Long)
 
-    @Query("UPDATE cloud_batch_item SET state = 2, last_error = NULL, tag_count = :tagCount, updated_at_ms = :now WHERE batch_id = :batchId AND asset_id = :assetId")
-    suspend fun markItemDone(batchId: Long, assetId: Long, tagCount: Int, now: Long)
+    @Query(
+        """
+        UPDATE cloud_batch_item
+        SET state = 2, last_error = NULL, tag_count = :tagCount,
+            prompt_tokens = :promptTokens, completion_tokens = :completionTokens,
+            total_tokens = :totalTokens, duration_ms = :durationMs, updated_at_ms = :now
+        WHERE batch_id = :batchId AND asset_id = :assetId
+        """,
+    )
+    suspend fun markItemDone(
+        batchId: Long,
+        assetId: Long,
+        tagCount: Int,
+        promptTokens: Int,
+        completionTokens: Int,
+        totalTokens: Int,
+        durationMs: Long,
+        now: Long,
+    )
 
-    @Query("UPDATE cloud_batch_item SET state = 3, last_error = :error, updated_at_ms = :now WHERE batch_id = :batchId AND asset_id = :assetId")
-    suspend fun markItemFailed(batchId: Long, assetId: Long, error: String?, now: Long)
+    @Query(
+        """
+        UPDATE cloud_batch_item
+        SET state = 3, last_error = :error, duration_ms = :durationMs, updated_at_ms = :now
+        WHERE batch_id = :batchId AND asset_id = :assetId
+        """,
+    )
+    suspend fun markItemFailed(
+        batchId: Long,
+        assetId: Long,
+        error: String?,
+        durationMs: Long,
+        now: Long,
+    )
 
     @Query("UPDATE cloud_batch_item SET attempts = :attempts, last_error = :error, updated_at_ms = :now WHERE batch_id = :batchId AND asset_id = :assetId")
     suspend fun updateItemAttempts(batchId: Long, assetId: Long, attempts: Int, error: String?, now: Long)
@@ -149,8 +178,38 @@ interface CloudDao {
     )
     suspend fun counts(batchId: Long): CloudBatchCounts
 
-    @Query("UPDATE cloud_batch SET uploaded_items = :done, failed_items = :failed, bytes_sent = :bytes, last_error = :error WHERE id = :batchId")
-    suspend fun updateProgress(batchId: Long, done: Int, failed: Int, bytes: Long, error: String?)
+    @Query(
+        """
+        SELECT
+          COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+          COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+          COALESCE(SUM(total_tokens), 0) AS total_tokens,
+          COALESCE(SUM(duration_ms), 0) AS duration_ms
+        FROM cloud_batch_item WHERE batch_id = :batchId
+        """,
+    )
+    suspend fun usage(batchId: Long): CloudBatchUsage
+
+    @Query(
+        """
+        UPDATE cloud_batch
+        SET uploaded_items = :done, failed_items = :failed, bytes_sent = :bytes,
+            prompt_tokens = :promptTokens, completion_tokens = :completionTokens,
+            total_tokens = :totalTokens, duration_ms = :durationMs, last_error = :error
+        WHERE id = :batchId
+        """,
+    )
+    suspend fun updateProgress(
+        batchId: Long,
+        done: Int,
+        failed: Int,
+        bytes: Long,
+        promptTokens: Int,
+        completionTokens: Int,
+        totalTokens: Int,
+        durationMs: Long,
+        error: String?,
+    )
 
     @Query("UPDATE cloud_batch SET status = 2, last_error = NULL WHERE id = :batchId")
     suspend fun markRunning(batchId: Long)
@@ -170,7 +229,7 @@ interface CloudDao {
     @Query("UPDATE cloud_batch_item SET state = 0, updated_at_ms = :now WHERE batch_id = :batchId AND state = 1")
     suspend fun requeueRunningItems(batchId: Long, now: Long)
 
-    @Query("UPDATE cloud_batch_item SET state = 0, attempts = 0, last_error = NULL, tag_count = 0, updated_at_ms = :now WHERE batch_id = :batchId AND state = 3")
+    @Query("UPDATE cloud_batch_item SET state = 0, attempts = 0, last_error = NULL, tag_count = 0, prompt_tokens = 0, completion_tokens = 0, total_tokens = 0, duration_ms = 0, updated_at_ms = :now WHERE batch_id = :batchId AND state = 3")
     suspend fun resetFailedItems(batchId: Long, now: Long)
 
     @Query("UPDATE cloud_batch SET status = 3, last_error = '应用重启，已暂停' WHERE status = 2")

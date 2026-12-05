@@ -9,7 +9,8 @@ import com.yvgui.mediafilter.domain.cloud.CloudParseException
 import com.yvgui.mediafilter.domain.cloud.CloudPrompt
 import com.yvgui.mediafilter.domain.cloud.CloudRequestException
 import com.yvgui.mediafilter.domain.cloud.CloudRetryableException
-import com.yvgui.mediafilter.domain.cloud.CloudTag
+import com.yvgui.mediafilter.domain.cloud.CloudTagResult
+import com.yvgui.mediafilter.domain.cloud.CloudUsage
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.Reader
@@ -47,12 +48,16 @@ class CloudClient {
         apiKey: String,
         frames: List<ByteArray>,
         vocabulary: List<String>,
-    ): List<CloudTag> {
+    ): CloudTagResult {
         require(frames.isNotEmpty()) { "没有可上传的缩略帧" }
         val body = buildTaggingBody(model, frames, vocabulary)
         val response = post(endpoint, apiKey, body)
-        val message = extractMessage(response) ?: throw CloudParseException()
-        return CloudPrompt.parseResponse(message, vocabulary)
+        val payload = extractPayload(response)
+        val message = payload.message ?: throw CloudParseException()
+        return CloudTagResult(
+            tags = CloudPrompt.parseResponse(message, vocabulary),
+            usage = payload.usage,
+        )
     }
 
     /** Sends a tiny generated image; 200 plus a parseable choices payload means OK. */
@@ -99,7 +104,7 @@ class CloudClient {
             )
             .toString()
         val response = post(endpoint, apiKey, body)
-        if (extractMessage(response) == null) throw CloudParseException()
+        if (extractPayload(response).message == null) throw CloudParseException()
         return System.currentTimeMillis() - started
     }
 
@@ -226,14 +231,18 @@ class CloudClient {
 
     // ---------------------------------------------------------------- response
 
-    /** Returns message content, or null when the payload has no usable choices. */
-    private fun extractMessage(raw: String): String? {
+    private data class Payload(val message: String?, val usage: CloudUsage?)
+
+    /** Returns message content and provider usage; null message when choices are unusable. */
+    private fun extractPayload(raw: String): Payload {
         val root = runCatching { JSONTokener(raw).nextValue() as? JSONObject }.getOrNull()
-            ?: return null
-        val choices = root.optJSONArray("choices") ?: return null
-        val message = choices.optJSONObject(0)?.optJSONObject("message") ?: return null
-        val content = message.opt("content") ?: return ""
-        return when (content) {
+            ?: return Payload(null, null)
+        val usage = CloudUsage.fromJson(root.optJSONObject("usage"))
+        val choices = root.optJSONArray("choices") ?: return Payload(null, usage)
+        val message = choices.optJSONObject(0)?.optJSONObject("message")
+            ?: return Payload(null, usage)
+        val content = message.opt("content") ?: return Payload("", usage)
+        val text = when (content) {
             is String -> content
             is JSONArray -> buildString {
                 for (index in 0 until content.length()) {
@@ -241,8 +250,13 @@ class CloudClient {
                     if (part.optString("type") == "text") append(part.optString("text", ""))
                 }
             }
+            // A few compatible proxies wrap the text instead of returning a plain string.
+            is JSONObject -> content.optString("text").ifBlank {
+                content.optString("content")
+            }
             else -> ""
         }
+        return Payload(text, usage)
     }
 
     private fun readLimited(reader: Reader): String {

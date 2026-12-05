@@ -21,6 +21,9 @@ data class CloudConfig(
     val onlyWifi: Boolean = false,
     val hasKey: Boolean = false,
     val keyLast4: String? = null,
+    /** Optional yuan per million tokens; zero means "do not estimate cost". */
+    val inputPricePerM: Double = 0.0,
+    val outputPricePerM: Double = 0.0,
 ) {
     /** 配置完整不代表已获准上传；每批仍需确认。 */
     val configured: Boolean
@@ -60,6 +63,14 @@ class CloudConfigStore(context: Context) {
         refresh()
     }
 
+    fun setPricing(inputPerMillion: Double, outputPerMillion: Double) {
+        prefs.edit()
+            .putString(KEY_PRICE_IN, inputPerMillion.coerceAtLeast(0.0).toString())
+            .putString(KEY_PRICE_OUT, outputPerMillion.coerceAtLeast(0.0).toString())
+            .apply()
+        refresh()
+    }
+
     /** Encrypts and stores the key; returns failure instead of logging the secret. */
     fun saveApiKey(raw: String): Result<Unit> {
         val key = raw.trim()
@@ -94,6 +105,8 @@ class CloudConfigStore(context: Context) {
         onlyWifi = prefs.getBoolean(KEY_ONLY_WIFI, false),
         hasKey = prefs.getString(KEY_CIPHER, null) != null,
         keyLast4 = prefs.getString(KEY_LAST4, null),
+        inputPricePerM = prefs.getString(KEY_PRICE_IN, null)?.toDoubleOrNull() ?: 0.0,
+        outputPricePerM = prefs.getString(KEY_PRICE_OUT, null)?.toDoubleOrNull() ?: 0.0,
     )
 
     private fun refresh() {
@@ -149,6 +162,8 @@ class CloudConfigStore(context: Context) {
         const val KEY_ENDPOINT = "endpoint"
         const val KEY_MODEL = "model"
         const val KEY_ONLY_WIFI = "only_wifi"
+        const val KEY_PRICE_IN = "price_in_per_m"
+        const val KEY_PRICE_OUT = "price_out_per_m"
         const val KEY_CIPHER = "api_key_cipher"
         const val KEY_LAST4 = "api_key_last4"
 

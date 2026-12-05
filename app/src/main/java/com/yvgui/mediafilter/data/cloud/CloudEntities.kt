@@ -37,6 +37,23 @@ data class CloudBatchEntity(
     val bytesSent: Long = 0,
     @ColumnInfo(name = "last_error")
     val lastError: String? = null,
+    /** Model snapshot, used to label the batch after the settings change. */
+    @ColumnInfo(name = "model")
+    val model: String = "",
+    @ColumnInfo(name = "prompt_tokens")
+    val promptTokens: Int = 0,
+    @ColumnInfo(name = "completion_tokens")
+    val completionTokens: Int = 0,
+    @ColumnInfo(name = "total_tokens")
+    val totalTokens: Int = 0,
+    /** Sum of per-item request durations (successful or last attempt). */
+    @ColumnInfo(name = "duration_ms")
+    val durationMs: Long = 0,
+    /** Optional price snapshot in yuan per million tokens at confirmation time. */
+    @ColumnInfo(name = "input_price_per_m")
+    val inputPricePerM: Double = 0.0,
+    @ColumnInfo(name = "output_price_per_m")
+    val outputPricePerM: Double = 0.0,
 )
 
 @Entity(
@@ -59,10 +76,27 @@ data class CloudBatchItemEntity(
     val tagCount: Int = 0,
     @ColumnInfo(name = "updated_at_ms")
     val updatedAtMs: Long,
+    @ColumnInfo(name = "prompt_tokens")
+    val promptTokens: Int = 0,
+    @ColumnInfo(name = "completion_tokens")
+    val completionTokens: Int = 0,
+    @ColumnInfo(name = "total_tokens")
+    val totalTokens: Int = 0,
+    /** Wall time of the successful request, or of the last failed attempt. */
+    @ColumnInfo(name = "duration_ms")
+    val durationMs: Long = 0,
 )
 
 data class CloudBatchCounts(
     @ColumnInfo(name = "done") val done: Int,
     @ColumnInfo(name = "failed") val failed: Int,
     @ColumnInfo(name = "pending") val pending: Int,
+)
+
+/** Aggregate usage over one batch, summed from its items. */
+data class CloudBatchUsage(
+    @ColumnInfo(name = "prompt_tokens") val promptTokens: Int,
+    @ColumnInfo(name = "completion_tokens") val completionTokens: Int,
+    @ColumnInfo(name = "total_tokens") val totalTokens: Int,
+    @ColumnInfo(name = "duration_ms") val durationMs: Long,
 )

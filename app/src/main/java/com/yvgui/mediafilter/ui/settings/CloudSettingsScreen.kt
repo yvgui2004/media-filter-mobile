@@ -73,8 +73,10 @@ import com.yvgui.mediafilter.MediaFilterApplication
 import com.yvgui.mediafilter.data.db.MediaAssetEntity
 import com.yvgui.mediafilter.domain.cloud.CloudEndpoint
 import com.yvgui.mediafilter.domain.cloud.CloudMode
+import com.yvgui.mediafilter.domain.cloud.CloudPresets
 import com.yvgui.mediafilter.data.cloud.CloudConfirmResult
 import com.yvgui.mediafilter.data.cloud.CloudTestResult
+import java.math.BigDecimal
 import java.util.Locale
 import kotlinx.coroutines.launch
 
@@ -110,6 +112,8 @@ fun CloudSettingsRoute(
 
     var endpoint by rememberSaveable { mutableStateOf(config.endpoint) }
     var model by rememberSaveable { mutableStateOf(config.model) }
+    var priceIn by rememberSaveable { mutableStateOf(priceInput(config.inputPricePerM)) }
+    var priceOut by rememberSaveable { mutableStateOf(priceInput(config.outputPricePerM)) }
     var endpointFocused by remember { mutableStateOf(false) }
     var testUi by remember { mutableStateOf<TestUi>(TestUi.Idle) }
     var showAddTag by remember { mutableStateOf(false) }
@@ -154,6 +158,7 @@ fun CloudSettingsRoute(
 
     val endpointError = CloudEndpoint.validate(endpoint)
         ?.takeIf { endpoint.isNotEmpty() && !endpointFocused }
+    val matchedPreset = CloudPresets.match(endpoint)
     val cloudEnabled = config.mode != CloudMode.LOCAL
 
     Scaffold(
@@ -227,6 +232,32 @@ fun CloudSettingsRoute(
             item { SectionLabel("云端服务") }
             item {
                 SettingsCard {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        CloudPresets.ALL.forEach { preset ->
+                            FilterChip(
+                                selected = matchedPreset?.id == preset.id,
+                                onClick = {
+                                    endpoint = preset.endpoint
+                                    manager.setEndpoint(preset.endpoint)
+                                    model = preset.defaultModel
+                                    manager.setModel(preset.defaultModel)
+                                    testUi = TestUi.Idle
+                                },
+                                label = { Text(preset.label) },
+                                enabled = cloudEnabled,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "选择服务商只预填端点与模型；API Key 需要自己填写。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = endpoint,
                         onValueChange = {
@@ -264,6 +295,25 @@ fun CloudSettingsRoute(
                         enabled = cloudEnabled,
                         shape = RoundedCornerShape(14.dp),
                     )
+                    if (matchedPreset != null) {
+                        Spacer(Modifier.height(6.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            matchedPreset.models.forEach { candidate ->
+                                AssistChip(
+                                    onClick = {
+                                        model = candidate
+                                        manager.setModel(candidate)
+                                        testUi = TestUi.Idle
+                                    },
+                                    label = { Text(candidate) },
+                                    enabled = cloudEnabled && model != candidate,
+                                )
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = if (config.hasKey) {
@@ -434,6 +484,54 @@ fun CloudSettingsRoute(
                 }
             }
 
+            item { SectionLabel("费用估算（可选）") }
+            item {
+                SettingsCard {
+                    Text(
+                        text = "按服务商官网单价填写，单位为元 / 百万 tokens；留空则只显示 token 用量。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = priceIn,
+                            onValueChange = {
+                                val next = priceInput(it)
+                                priceIn = next
+                                manager.setPricing(
+                                    parsePrice(next),
+                                    parsePrice(priceOut),
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                            label = { Text("输入单价") },
+                            suffix = { Text("元/M") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            shape = RoundedCornerShape(14.dp),
+                        )
+                        OutlinedTextField(
+                            value = priceOut,
+                            onValueChange = {
+                                val next = priceInput(it)
+                                priceOut = next
+                                manager.setPricing(
+                                    parsePrice(priceIn),
+                                    parsePrice(next),
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                            label = { Text("输出单价") },
+                            suffix = { Text("元/M") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            shape = RoundedCornerShape(14.dp),
+                        )
+                    }
+                }
+            }
+
             item { SectionLabel("自定义标签", trailing = "${tags.size} / $MaxTags") }
             item {
                 Text(
@@ -581,7 +679,7 @@ fun CloudSettingsRoute(
                     )
                     Spacer(Modifier.size(8.dp))
                     Text(
-                        text = "原图、位置与文件名不会离开设备；缩略帧（长边 768 px、JPEG）只用于生成标签，不写入磁盘。",
+                        text = "原图、位置与文件名不会离开设备；缩略帧（长边 768 px、JPEG）只用于生成标签，正常只在内存中。平台无法解码的视频会临时写一帧到应用缓存，读取后立即删除。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -793,3 +891,25 @@ private fun estimateText(items: Int): String {
     }
     return "${format(low)}–${format(high)}"
 }
+
+private fun priceInput(value: Double): String =
+    if (value > 0) BigDecimal.valueOf(value).stripTrailingZeros().toPlainString() else ""
+
+/** Keeps digits and at most one decimal point while typing. */
+private fun priceInput(raw: String): String {
+    val builder = StringBuilder()
+    var hasDot = false
+    for (ch in raw) {
+        when {
+            ch.isDigit() -> builder.append(ch)
+            ch == '.' && !hasDot -> {
+                hasDot = true
+                builder.append(ch)
+            }
+        }
+    }
+    return builder.toString().take(10)
+}
+
+private fun parsePrice(text: String): Double =
+    text.trim().toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0

@@ -28,7 +28,7 @@ import com.yvgui.mediafilter.data.process.ProcessTaskEntity
         CloudBatchEntity::class,
         CloudBatchItemEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -262,6 +262,22 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `cloud_batch` ADD COLUMN `model` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `cloud_batch` ADD COLUMN `prompt_tokens` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `cloud_batch` ADD COLUMN `completion_tokens` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `cloud_batch` ADD COLUMN `total_tokens` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `cloud_batch` ADD COLUMN `duration_ms` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `cloud_batch` ADD COLUMN `input_price_per_m` REAL NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `cloud_batch` ADD COLUMN `output_price_per_m` REAL NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `cloud_batch_item` ADD COLUMN `prompt_tokens` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `cloud_batch_item` ADD COLUMN `completion_tokens` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `cloud_batch_item` ADD COLUMN `total_tokens` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `cloud_batch_item` ADD COLUMN `duration_ms` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext,
@@ -275,6 +291,7 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_5_6,
                     MIGRATION_6_7,
                     MIGRATION_7_8,
+                    MIGRATION_8_9,
                 )
                 .fallbackToDestructiveMigration()
                 .build()
