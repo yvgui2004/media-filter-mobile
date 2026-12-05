@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yvgui.mediafilter.data.process.ProcessingManager
+import com.yvgui.mediafilter.data.process.imageLongEdge
 import com.yvgui.mediafilter.domain.model.MediaAsset
 import com.yvgui.mediafilter.domain.model.MediaType
 import com.yvgui.mediafilter.domain.process.PreflightReport
@@ -85,6 +86,8 @@ fun BatchActionSheet(
 
     val videoCount = assets.count { it.type == MediaType.VIDEO }
     val imageCount = assets.size - videoCount
+    val imageOnly = videoCount == 0 && imageCount > 0
+    val mixed = videoCount > 0 && imageCount > 0
     val totalBytes = assets.sumOf { it.sizeBytes }
     val accepted = report?.accepted?.size ?: 0
     val rejected = report?.rejected?.size ?: 0
@@ -155,8 +158,9 @@ fun BatchActionSheet(
                 ModeCard(
                     icon = Icons.Outlined.Movie,
                     title = "转封装",
-                    subtitle = "H.264 / AAC，画质不变",
+                    subtitle = if (imageOnly) "仅支持视频" else "原编码复制，画质不变",
                     selected = mode == ProcessKind.REMUX,
+                    enabled = !imageOnly,
                     onClick = { mode = ProcessKind.REMUX },
                     modifier = Modifier.weight(1f),
                 )
@@ -165,7 +169,7 @@ fun BatchActionSheet(
             if (mode == ProcessKind.COMPRESS) {
                 Spacer(Modifier.height(18.dp))
                 Text(
-                    text = "输出分辨率",
+                    text = if (imageOnly) "输出长边" else "输出分辨率",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -175,7 +179,9 @@ fun BatchActionSheet(
                         FilterChip(
                             selected = preset == option,
                             onClick = { preset = option },
-                            label = { Text(option.label) },
+                            label = {
+                                Text(if (imageOnly) "${option.imageLongEdge} px" else option.label)
+                            },
                         )
                     }
                 }
@@ -213,17 +219,29 @@ fun BatchActionSheet(
             }
 
             Spacer(Modifier.height(16.dp))
-            SpecRow("视频编码", "H.264")
-            SpecRow("音频编码", "AAC · 128 kbps")
-            SpecRow(
-                "处理引擎",
-                if (mode == ProcessKind.COMPRESS) {
-                    "Media3 Transformer · 硬件压缩"
-                } else {
-                    "FFmpeg 转封装 · -c copy"
-                },
-            )
-            SpecRow("输出目录", "Movies/MediaFilter")
+            when {
+                imageOnly -> {
+                    SpecRow("图片编码", "JPEG · PNG 保持 PNG")
+                    SpecRow("处理引擎", "ImageDecoder · 本地缩放")
+                    SpecRow("输出目录", "Pictures/MediaFilter")
+                }
+                mode == ProcessKind.REMUX -> {
+                    SpecRow("视频编码", "保持原编码")
+                    SpecRow("音频编码", "保持原编码")
+                    SpecRow("处理引擎", "FFmpeg 转封装 · -c copy")
+                    SpecRow("输出目录", "Movies/MediaFilter")
+                }
+                else -> {
+                    SpecRow("视频编码", "H.264")
+                    SpecRow("音频编码", "AAC · 128 kbps")
+                    if (mixed) SpecRow("图片编码", "JPEG · PNG 保持 PNG")
+                    SpecRow("处理引擎", if (mixed) "Media3 + ImageDecoder" else "Media3 Transformer · 硬件压缩")
+                    SpecRow(
+                        "输出目录",
+                        if (mixed) "Movies / Pictures/MediaFilter" else "Movies/MediaFilter",
+                    )
+                }
+            }
 
             if (loading) {
                 Spacer(Modifier.height(16.dp))
@@ -394,6 +412,7 @@ private fun ModeCard(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val border = if (selected) {
         BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
@@ -403,7 +422,7 @@ private fun ModeCard(
     Surface(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick),
         shape = RoundedCornerShape(18.dp),
         color = if (selected) {
             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
@@ -413,15 +432,16 @@ private fun ModeCard(
         border = border,
     ) {
         Column(Modifier.padding(14.dp)) {
+            val contentAlpha = if (enabled) 1f else 0.45f
             Box(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(RoundedCornerShape(11.dp))
                     .background(
                         if (selected) {
-                            MaterialTheme.colorScheme.primary
+                            MaterialTheme.colorScheme.primary.copy(alpha = contentAlpha)
                         } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
+                            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = contentAlpha)
                         },
                     ),
                 contentAlignment = Alignment.Center,
@@ -430,9 +450,9 @@ private fun ModeCard(
                     icon,
                     contentDescription = null,
                     tint = if (selected) {
-                        MaterialTheme.colorScheme.onPrimary
+                        MaterialTheme.colorScheme.onPrimary.copy(alpha = contentAlpha)
                     } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha)
                     },
                     modifier = Modifier.size(20.dp),
                 )
@@ -442,12 +462,13 @@ private fun ModeCard(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha),
             )
             Spacer(Modifier.height(2.dp))
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha),
             )
         }
     }

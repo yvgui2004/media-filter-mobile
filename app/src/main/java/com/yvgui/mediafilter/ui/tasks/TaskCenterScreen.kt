@@ -91,7 +91,7 @@ import kotlinx.coroutines.launch
 private enum class TaskFilter(val label: String) {
     ALL("全部"),
     ACTIVE("进行中"),
-    DONE("已完成"),
+    DONE("已结束"),
 }
 
 /**
@@ -248,7 +248,7 @@ fun TaskCenterRoute(
             }
 
             if (filter != TaskFilter.ACTIVE) {
-                item { SectionHeader("最近完成") }
+                item { SectionHeader("最近任务") }
                 if (finishedTasks.isEmpty()) {
                     item {
                         EmptySection(
@@ -769,7 +769,7 @@ private fun FinishedCard(
             TaskFootNote("${task.failedItems} 项失败 · ${task.lastError}")
         } else if (state == ProcessState.COMPLETED) {
             TaskFootNote(
-                if (kind == ProcessKind.COMPRESS) "输出校验通过 · 视频 H.264 / AAC · 图片 JPEG"
+                if (kind == ProcessKind.COMPRESS) "输出校验通过 · 原文件未修改"
                 else "输出校验通过 · 原编码复制",
             )
         }
