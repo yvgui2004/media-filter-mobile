@@ -1,11 +1,18 @@
 package com.yvgui.mediafilter.data.ocr
 
 import androidx.room.Dao
+import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.Upsert
 import com.yvgui.mediafilter.data.db.MediaAssetEntity
 import kotlinx.coroutines.flow.Flow
+
+data class OcrFailureRow(
+    @Embedded val asset: MediaAssetEntity,
+    val attempts: Int,
+    val lastError: String?,
+)
 
 @Dao
 interface OcrDao {
@@ -54,6 +61,18 @@ interface OcrDao {
     @Query("SELECT * FROM asset_text WHERE asset_id = :assetId")
     fun observeText(assetId: Long): Flow<AssetTextEntity?>
 
+    /** Permanently failed images, newest failure first; shown in the OCR failure sheet. */
+    @Query(
+        """
+        SELECT a.*, t.attempts AS attempts, t.last_error AS lastError
+        FROM asset_text t
+        JOIN media_asset a ON a.id = t.asset_id
+        WHERE t.state = 2 AND t.attempts >= 3 AND a.deleted_at_ms IS NULL
+        ORDER BY t.updated_at_ms DESC, a.id DESC
+        """,
+    )
+    fun observeFailures(): Flow<List<OcrFailureRow>>
+
     @Query("SELECT * FROM asset_text WHERE asset_id = :assetId")
     suspend fun getText(assetId: Long): AssetTextEntity?
 
@@ -62,6 +81,12 @@ interface OcrDao {
 
     @Query("UPDATE asset_text SET state = 0, attempts = 0, last_error = NULL WHERE state = 2 AND attempts >= 3")
     suspend fun resetFailed()
+
+    @Query(
+        "UPDATE asset_text SET state = 0, attempts = 0, last_error = NULL " +
+            "WHERE asset_id = :assetId AND state = 2 AND attempts >= 3",
+    )
+    suspend fun resetFailedAsset(assetId: Long)
 
     // ---------------------------------------------------------------- keyword rules
 

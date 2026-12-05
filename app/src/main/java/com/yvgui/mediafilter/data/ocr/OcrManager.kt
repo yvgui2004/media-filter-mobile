@@ -123,6 +123,9 @@ class OcrManager(context: Context) {
         initialValue = emptyList(),
     )
 
+    /** Permanently failed images; the failure sheet opens them in the viewer. */
+    val failures = dao.observeFailures()
+
     /** Tags a keyword rule may target: the eight local labels plus user custom labels. */
     val availableTags = taggingDao.observeCustomTags()
         .map { custom ->
@@ -187,6 +190,14 @@ class OcrManager(context: Context) {
     fun retryFailed() {
         scope.launch {
             db.withTransaction { dao.resetFailed() }
+            start(force = true)
+        }
+    }
+
+    /** Re-queues one failed image; new failures still need three attempts to stop again. */
+    fun retryFailedAsset(assetId: Long) {
+        scope.launch {
+            dao.resetFailedAsset(assetId)
             start(force = true)
         }
     }

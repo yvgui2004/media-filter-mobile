@@ -297,7 +297,7 @@
   <section class="hero">
     <div class="wrap hero-grid">
       <div>
-        <span class="eyebrow">Android · 本地优先 · v0.5.1</span>
+        <span class="eyebrow">Android · 本地优先 · v0.5.2</span>
         <h1>相册里的内容，<br><em>搜得到</em>，找得回。</h1>
         <p class="lead">
           按内容、标签、文件名，甚至图里的文字找到照片。智能相册自动按日归类，
@@ -386,26 +386,26 @@
       <div class="release">
         <div>
           <span class="eyebrow">What's new</span>
-          <h2>0.5.1<br>后台继续识别</h2>
-          <p>文字识别不再要求停留在 App 里。前台服务与唤醒锁让全库识别在切到后台后继续跑，通知栏随时看进度。</p>
-          <span class="version-chip">v0.5.1 · versionCode 12 · 2026-12-05</span>
+          <h2>0.5.2<br>失败项可打开</h2>
+          <p>文字识别失败的图片不再只是一个数字。任务中心打开失败清单，点任意一条就能在查看器里看原图。</p>
+          <span class="version-chip">v0.5.2 · versionCode 13 · 2026-12-05</span>
         </div>
         <ul>
           <li>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7"/></svg>
-            <div><b>切后台继续识别</b><span>OCR 运行时启动前台服务并持有唤醒锁，回微信、刷网页都不打断进度。</span></div>
+            <div><b>失败清单</b><span>缩略图、文件名、尝试次数与失败原因，一眼看清是哪张图。</span></div>
           </li>
           <li>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7"/></svg>
-            <div><b>常驻进度通知</b><span>通知栏显示「已完成 X / Y 项」，点通知直达任务中心，可直接暂停。</span></div>
+            <div><b>点开就看</b><span>条目直接打开查看器，可左右滑动浏览全部失败项，关闭后清单原位恢复。</span></div>
           </li>
           <li>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7"/></svg>
-            <div><b>自动释放资源</b><span>识别完成、暂停或失败时服务与唤醒锁自动退出，不留下常驻通知。</span></div>
+            <div><b>单条重试 / 删除</b><span>某一张图重新识别，或直接删除，不影响其他失败项。</span></div>
           </li>
           <li>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7"/></svg>
-            <div><b>厂商省电提示</b><span>OriginOS 等系统会冻结熄屏后的后台应用，README 给出「允许后台耗电」的设置路径。</span></div>
+            <div><b>整批重试</b><span>底部「重试失败项」一次重新排队全部失败图片，连续失败 3 次后再次停止。</span></div>
           </li>
         </ul>
       </div>
@@ -442,10 +442,10 @@
     <div class="wrap download-grid">
       <div>
         <span class="eyebrow">Download</span>
-        <h2>下载 Media Filter 0.5.1</h2>
+        <h2>下载 Media Filter 0.5.2</h2>
         <p>从 GitHub Releases 下载，使用本机证书签名。安装前需允许浏览器或文件管理器「安装未知来源应用」。</p>
         <div class="hero-actions">
-          <a class="btn btn-primary" href="https://github.com/yvgui2004/media-filter-mobile/releases/tag/v0.5.1">查看完整更新日志</a>
+          <a class="btn btn-primary" href="https://github.com/yvgui2004/media-filter-mobile/releases/tag/v0.5.2">查看完整更新日志</a>
           <a class="btn btn-ghost" href="https://github.com/yvgui2004/media-filter-mobile/releases">历史版本</a>
         </div>
       </div>

@@ -105,6 +105,7 @@ import com.yvgui.mediafilter.ui.search.SearchRoute
 import com.yvgui.mediafilter.ui.settings.CloudSettingsRoute
 import com.yvgui.mediafilter.ui.tasks.CloudFailureSheet
 import com.yvgui.mediafilter.ui.tasks.LocalFailureSheet
+import com.yvgui.mediafilter.ui.tasks.OcrFailureSheet
 import com.yvgui.mediafilter.ui.tasks.TaskCenterRoute
 import com.yvgui.mediafilter.ui.viewer.MediaViewerScreen
 import com.yvgui.mediafilter.ui.viewer.ViewerRequest
@@ -147,6 +148,7 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
     var panel by remember { mutableStateOf<SelectionPanelState?>(null) }
     var pendingDelete by remember { mutableStateOf<List<MediaAsset>>(emptyList()) }
     var showLocalFailures by remember { mutableStateOf(false) }
+    var showOcrFailures by remember { mutableStateOf(false) }
     var cloudFailureBatchId by remember { mutableStateOf<Long?>(null) }
     var pendingAssetDelete by remember { mutableStateOf<List<MediaAsset>>(emptyList()) }
 
@@ -372,6 +374,7 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
         if (selection.isActive) selection.clear() else overlay = null
     }
     BackHandler(enabled = viewer == null && showLocalFailures) { showLocalFailures = false }
+    BackHandler(enabled = viewer == null && showOcrFailures) { showOcrFailures = false }
     BackHandler(enabled = viewer == null && cloudFailureBatchId != null) {
         cloudFailureBatchId = null
     }
@@ -477,7 +480,7 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                                 state = pagerState,
                                 modifier = Modifier.fillMaxSize(),
                                 userScrollEnabled = !selection.isActive && !showLocalFailures &&
-                                    cloudFailureBatchId == null,
+                                    !showOcrFailures && cloudFailureBatchId == null,
                                 beyondViewportPageCount = 1,
                             ) { page ->
                                 stateHolder.SaveableStateProvider("page-$page") {
@@ -533,6 +536,7 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                                             onDeleteAssets = { assets -> deleteAssets(assets) },
                                             onShowLocalFailures = { showLocalFailures = true },
                                             onShowCloudFailures = { cloudFailureBatchId = it },
+                                            onShowOcrFailures = { showOcrFailures = true },
                                         )
                                     }
                                 }
@@ -635,6 +639,21 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                             openViewer(assets.map { it.toDomain() }, index)
                         },
                         onDismiss = { showLocalFailures = false },
+                    )
+                }
+                if (showOcrFailures) {
+                    OcrFailureSheet(
+                        ocr = app.ocrManager,
+                        onRetryAll = {
+                            app.ocrManager.retryFailed()
+                            scope.launch { snackbarHostState.showSnackbar("已重新排队文字识别的失败项") }
+                        },
+                        onRetry = { assetId -> app.ocrManager.retryFailedAsset(assetId) },
+                        onDelete = { asset -> pendingAssetDelete = listOf(asset.toDomain()) },
+                        onOpen = { assets, index ->
+                            openViewer(assets.map { it.toDomain() }, index)
+                        },
+                        onDismiss = { showOcrFailures = false },
                     )
                 }
                 cloudFailureBatchId?.let { batchId ->

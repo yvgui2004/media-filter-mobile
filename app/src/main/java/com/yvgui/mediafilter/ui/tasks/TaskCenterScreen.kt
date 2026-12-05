@@ -161,6 +161,7 @@ fun TaskCenterRoute(
     onDeleteAssets: (List<MediaAsset>) -> Unit,
     onShowLocalFailures: () -> Unit,
     onShowCloudFailures: (Long) -> Unit,
+    onShowOcrFailures: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -345,7 +346,7 @@ fun TaskCenterRoute(
                                 note("已暂停文字识别，已识别结果保留")
                             },
                             onResume = { ocr.start(force = true) },
-                            onRetryFailed = { ocr.retryFailed() },
+                            onShowFailures = onShowOcrFailures,
                             onOpenKeywords = { showOcrKeywords = true },
                         )
                     }
@@ -841,7 +842,7 @@ private fun OcrCard(
     keywordCount: Int,
     onPause: () -> Unit,
     onResume: () -> Unit,
-    onRetryFailed: () -> Unit,
+    onShowFailures: () -> Unit,
     onOpenKeywords: () -> Unit,
 ) {
     val running = state.running
@@ -890,8 +891,8 @@ private fun OcrCard(
                 Text(if (keywordCount > 0) "文字标签 $keywordCount" else "文字标签")
             }
             if (state.failed > 0) {
-                TextButton(onClick = onRetryFailed) {
-                    Text("重试失败 ${state.failed}")
+                TextButton(onClick = onShowFailures) {
+                    Text("查看失败 ${state.failed}")
                 }
             }
             if (running) {
@@ -1538,6 +1539,30 @@ fun CloudFailureSheet(
         } else {
             "点条目可查看原图；重试只会重新上传这些项的缩略帧。"
         },
+        rows = rows.map { FailureItem(it.asset, it.attempts, it.lastError) },
+        onRetryAll = onRetryAll,
+        onRetry = onRetry,
+        onDelete = onDelete,
+        onOpen = onOpen,
+        onDismiss = onDismiss,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun OcrFailureSheet(
+    ocr: OcrManager,
+    onRetryAll: () -> Unit,
+    onRetry: (Long) -> Unit,
+    onDelete: (MediaAssetEntity) -> Unit,
+    onOpen: (List<MediaAssetEntity>, Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val rows by remember { ocr.failures }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    FailureSheet(
+        title = "文字识别失败",
+        subtitle = "点条目可查看原图；重试会重新识别这些图片，连续失败 3 次后再次停止。",
         rows = rows.map { FailureItem(it.asset, it.attempts, it.lastError) },
         onRetryAll = onRetryAll,
         onRetry = onRetry,
