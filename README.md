@@ -77,10 +77,10 @@
 
 | 文件 | 适用 | 大小 |
 | --- | --- | --- |
-| `app-arm64-v8a-release.apk` | 绝大多数 Android 手机（推荐） | 49 MB |
-| `app-armeabi-v7a-release.apk` | 32 位旧设备 | 37 MB |
-| `app-x86_64-release.apk` | 模拟器 | 34 MB |
-| `app-universal-release.apk` | 不确定架构时使用 | 73 MB |
+| [`app-arm64-v8a-release.apk`](https://github.com/yvgui2004/media-filter-mobile/releases/latest/download/app-arm64-v8a-release.apk) | 绝大多数 Android 手机（推荐） | 49 MB |
+| [`app-armeabi-v7a-release.apk`](https://github.com/yvgui2004/media-filter-mobile/releases/latest/download/app-armeabi-v7a-release.apk) | 32 位旧设备 | 37 MB |
+| [`app-x86_64-release.apk`](https://github.com/yvgui2004/media-filter-mobile/releases/latest/download/app-x86_64-release.apk) | 模拟器 | 34 MB |
+| [`app-universal-release.apk`](https://github.com/yvgui2004/media-filter-mobile/releases/latest/download/app-universal-release.apk) | 不确定架构时使用 | 73 MB |
 
 1. 下载对应架构的 APK 并传到手机
 2. 点击安装，首次会提示「不允许安装未知应用」，按提示允许即可
