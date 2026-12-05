@@ -27,6 +27,7 @@ Android 端的「相册内容搜索 + 智能相册 + 找到就处理」。Sprint
 - 阶段 B 实现与实测：[`docs/STAGE-B.md`](docs/STAGE-B.md)
 - 阶段 C 实现与实测：[`docs/STAGE-C.md`](docs/STAGE-C.md)
 - 阶段 D 实现与实测：[`docs/STAGE-D.md`](docs/STAGE-D.md)
+- 阶段 E 设计稿：[`docs/STAGE-E-DESIGN.md`](docs/STAGE-E-DESIGN.md)
 - 0.1.1 交互与整理：[`docs/FEATURES-0.1.1.md`](docs/FEATURES-0.1.1.md)
 - 0.1.2 悬浮岛浮层与拖动多选：[`docs/FEATURES-0.1.2.md`](docs/FEATURES-0.1.2.md)
 - Sprint 0 实测：[`docs/SPRINT0.md`](docs/SPRINT0.md)
