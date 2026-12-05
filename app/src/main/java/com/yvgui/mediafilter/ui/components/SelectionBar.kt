@@ -37,15 +37,15 @@ internal const val SelectionBarSlots = 6
  * batch process · add to album · info · delete · open default · share. Exiting selection is
  * done with the system back gesture or by deselecting the last item.
  *
- * The first four actions open the secondary island; open-default hands the file to the
- * system's default handler (its own chooser when no default is set); share goes straight
- * to the system share sheet.
+ * The first four actions open the secondary island; open-with brings up the system's own
+ * app chooser (not the default handler directly); share goes straight to the system share
+ * sheet.
  */
 @Composable
 fun SelectionBar(
     count: Int,
     onBatch: () -> Unit,
-    onOpenDefault: () -> Unit,
+    onOpenWith: () -> Unit,
     onAddToAlbum: () -> Unit,
     onInfo: () -> Unit,
     onDelete: () -> Unit,
@@ -82,8 +82,8 @@ fun SelectionBar(
             )
             BarAction(
                 icon = Icons.AutoMirrored.Outlined.OpenInNew,
-                label = "用默认应用打开",
-                onClick = onOpenDefault,
+                label = "用其他应用打开",
+                onClick = onOpenWith,
                 enabled = count == 1,
             )
             BarAction(Icons.Outlined.Share, "分享", onClick = onShare)

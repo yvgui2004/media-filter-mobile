@@ -194,16 +194,19 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
         }
     }
 
-    fun openWithDefault(assets: List<MediaAsset>) {
+    fun openWithSystem(assets: List<MediaAsset>) {
         val asset = assets.firstOrNull() ?: return
         val fallback = if (asset.type == MediaType.VIDEO) "video/*" else "image/*"
-        val intent = Intent(Intent.ACTION_VIEW).apply {
+        val target = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(Uri.parse(asset.uri), asset.mimeType.ifBlank { fallback })
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
+        // Always show the system's app chooser, even when a default handler is set.
+        val chooser = Intent.createChooser(target, "选择应用打开").apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
         runCatching {
-            // Let the system pick its default handler; without one it shows its own chooser.
-            context.startActivity(intent)
+            context.startActivity(chooser)
         }.onFailure {
             scope.launch { snackbarHostState.showSnackbar("没有可以打开这类文件的应用") }
         }
@@ -420,7 +423,7 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                                 assets = selection.selected.toList(),
                             )
                         },
-                        onOpenDefault = { openWithDefault(selection.selected) },
+                        onOpenWith = { openWithSystem(selection.selected) },
                         onAddToAlbum = {
                             panel = SelectionPanelState(
                                 type = SelectionPanelType.ALBUM,
@@ -564,7 +567,7 @@ private fun FloatingBarsHost(
     pagerState: PagerState,
     onSelect: (Int) -> Unit,
     onBatch: () -> Unit,
-    onOpenDefault: () -> Unit,
+    onOpenWith: () -> Unit,
     onAddToAlbum: () -> Unit,
     onInfo: () -> Unit,
     onDelete: () -> Unit,
@@ -594,7 +597,7 @@ private fun FloatingBarsHost(
                 SelectionBar(
                     count = selection.count,
                     onBatch = onBatch,
-                    onOpenDefault = onOpenDefault,
+                    onOpenWith = onOpenWith,
                     onAddToAlbum = onAddToAlbum,
                     onInfo = onInfo,
                     onDelete = onDelete,
