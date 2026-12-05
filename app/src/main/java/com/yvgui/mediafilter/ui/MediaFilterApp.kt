@@ -8,6 +8,7 @@ import android.net.Uri
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.MediaStore
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -32,13 +33,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -52,6 +58,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yvgui.mediafilter.MediaFilterApplication
 import com.yvgui.mediafilter.domain.model.MediaAsset
@@ -114,6 +123,28 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
     var pendingDelete by remember { mutableStateOf<List<MediaAsset>>(emptyList()) }
     var showLocalFailures by remember { mutableStateOf(false) }
     var cloudFailureBatchId by remember { mutableStateOf<Long?>(null) }
+    var pendingAssetDelete by remember { mutableStateOf<List<MediaAsset>>(emptyList()) }
+
+    // Android 12+ lets the user make this app a media manager, which skips the system
+    // delete-consent dialog. Re-check on every resume because the grant can be revoked.
+    val manageAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    var canManageMedia by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                MediaStore.canManageMedia(context),
+        )
+    }
+    val appLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(appLifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                canManageMedia = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    MediaStore.canManageMedia(context)
+            }
+        }
+        appLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { appLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -235,6 +266,14 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                 selection.clear()
                 snackbarHostState.showSnackbar("已删除 ${assets.size} 项")
             }
+        }
+    }
+
+    fun requestManageMedia() {
+        runCatching {
+            context.startActivity(Intent(Settings.ACTION_REQUEST_MANAGE_MEDIA))
+        }.onFailure {
+            scope.launch { snackbarHostState.showSnackbar("无法打开系统设置") }
         }
     }
 
@@ -444,6 +483,7 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                                 type = SelectionPanelType.DELETE,
                                 sourceIndex = 3,
                                 count = selection.count,
+                                assets = selection.selected.toList(),
                             )
                         },
                         onShare = { shareAssets(selection.selected) },
@@ -452,6 +492,8 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                         panel = panel,
                         albums = manualAlbums,
                         processingManager = processingManager,
+                        manageAvailable = manageAvailable,
+                        canManageMedia = canManageMedia,
                         onDismissPanel = { panel = null },
                         onEnqueued = { _, accepted, rejected ->
                             selection.clear()
@@ -480,7 +522,9 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                             )
                         },
                         onCreateAlbum = { createAlbumOpen = true },
-                        onConfirmDelete = { deleteAssets(selection.selected) },
+                        onRequestManageMedia = { requestManageMedia() },
+                        onDeleteDirect = { assets -> deleteAssets(assets) },
+                        onDeleteViaSystem = { assets -> deleteAssets(assets) },
                     )
                 }
 
@@ -494,7 +538,7 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                             }
                         },
                         onRetry = { assetId -> app.taggingManager.retryFailedAsset(assetId) },
-                        onDelete = { asset -> deleteAssets(listOf(asset.toDomain())) },
+                        onDelete = { asset -> pendingAssetDelete = listOf(asset.toDomain()) },
                         onOpen = { assets, index ->
                             openViewer(assets.map { it.toDomain() }, index)
                         },
@@ -513,7 +557,7 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                         onRetry = { assetId ->
                             app.cloudUploadManager.retryFailedItem(batchId, assetId)
                         },
-                        onDelete = { asset -> deleteAssets(listOf(asset.toDomain())) },
+                        onDelete = { asset -> pendingAssetDelete = listOf(asset.toDomain()) },
                         onOpen = { assets, index ->
                             openViewer(assets.map { it.toDomain() }, index)
                         },
@@ -529,6 +573,28 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                 }
             }
         }
+    }
+    if (pendingAssetDelete.isNotEmpty()) {
+        val count = pendingAssetDelete.size
+        AlertDialog(
+            onDismissRequest = { pendingAssetDelete = emptyList() },
+            title = { Text(if (count == 1) "删除这一项？" else "删除 $count 项？") },
+            text = { Text("将同时从手机相册删除，无法撤销。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val assets = pendingAssetDelete
+                        pendingAssetDelete = emptyList()
+                        deleteAssets(assets)
+                    },
+                ) {
+                    Text("删除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingAssetDelete = emptyList() }) { Text("取消") }
+            },
+        )
     }
     if (createAlbumOpen) {
         CreateAlbumDialog(

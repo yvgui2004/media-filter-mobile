@@ -36,6 +36,7 @@ Media Filter Mobile 是一个本地优先的 Android 相册工具：索引、识
 - `READ_MEDIA_IMAGES` / `READ_MEDIA_VIDEO`：读取照片和视频，建立索引与缩略图。
 - `READ_MEDIA_VISUAL_USER_SELECTED`：Android 14+ 的部分照片授权。
 - `READ_EXTERNAL_STORAGE` / `WRITE_EXTERNAL_STORAGE`：仅 Android 12 及以下用于读取相册；写入只用于导出处理结果。
+- `MANAGE_MEDIA`：Android 12+ 的「管理照片和视频」特殊权限，可选。授予后删除由 App 自己确认并直接完成，不再弹系统的白色授权框；不授予时仍走系统删除授权。
 - `INTERNET` / `ACCESS_NETWORK_STATE`：仅在云端识别启用并确认上传时访问你配置的端点；同时用于判断网络与 Wi-Fi 状态。
 - `POST_NOTIFICATIONS`：批量处理与云端识别完成后的结果通知。
 

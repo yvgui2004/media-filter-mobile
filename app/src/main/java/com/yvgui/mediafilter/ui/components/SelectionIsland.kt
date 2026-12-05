@@ -31,7 +31,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -51,10 +53,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.yvgui.mediafilter.data.process.ProcessingManager
 import com.yvgui.mediafilter.data.process.imageLongEdge
 import com.yvgui.mediafilter.data.repository.AssetInfo
@@ -106,11 +111,15 @@ fun SelectionIslandOverlay(
     panel: SelectionPanelState?,
     albums: List<ManualAlbumCard>,
     processingManager: ProcessingManager,
+    manageAvailable: Boolean,
+    canManageMedia: Boolean,
     onDismissPanel: () -> Unit,
     onEnqueued: (taskId: Long, accepted: Int, rejected: Int) -> Unit,
     onPickAlbum: (Long) -> Unit,
     onCreateAlbum: () -> Unit,
-    onConfirmDelete: () -> Unit,
+    onRequestManageMedia: () -> Unit,
+    onDeleteDirect: (List<MediaAsset>) -> Unit,
+    onDeleteViaSystem: (List<MediaAsset>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -210,9 +219,13 @@ fun SelectionIslandOverlay(
                 )
                 SelectionPanelType.INFO -> InfoPanel(asset = current.asset)
                 SelectionPanelType.DELETE -> DeletePanel(
-                    count = current.count,
+                    assets = current.assets,
+                    manageAvailable = manageAvailable,
+                    canManageMedia = canManageMedia,
                     onCancel = { close(null) },
-                    onDelete = { close { onConfirmDelete() } },
+                    onRequestManage = onRequestManageMedia,
+                    onDeleteDirect = { close { onDeleteDirect(current.assets) } },
+                    onDeleteViaSystem = { close { onDeleteViaSystem(current.assets) } },
                 )
             }
         }
@@ -608,31 +621,153 @@ private fun InfoLine(label: String, value: String) {
 
 @Composable
 private fun DeletePanel(
-    count: Int,
+    assets: List<MediaAsset>,
+    manageAvailable: Boolean,
+    canManageMedia: Boolean,
     onCancel: () -> Unit,
-    onDelete: () -> Unit,
+    onRequestManage: () -> Unit,
+    onDeleteDirect: () -> Unit,
+    onDeleteViaSystem: () -> Unit,
 ) {
+    val count = assets.size
+    val manageReady = manageAvailable && canManageMedia
     Column(modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 6.dp)) {
-        Text(
-            text = "删除 $count 项？",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "将同时从手机相册删除，无法撤销。部分授权下，没有权限的素材会跳过。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp),
-            horizontalArrangement = Arrangement.End,
-        ) {
-            TextButton(onClick = onCancel) { Text("取消") }
-            TextButton(onClick = onDelete) {
-                Text("删除", color = MaterialTheme.colorScheme.error)
+        if (manageAvailable && !canManageMedia) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.VerifiedUser,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "允许「管理照片和视频」？",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "授权后，删除会直接完成，不再出现系统的白色确认框。此权限只用于删除你选中的照片和视频，不会上传或修改其他内容。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = onRequestManage,
+                modifier = Modifier.fillMaxWidth().height(44.dp),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Text(
+                    text = "去系统设置授权",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            TextButton(
+                onClick = onDeleteViaSystem,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            ) {
+                Text("改用系统删除（仍会弹系统框）", style = MaterialTheme.typography.labelMedium)
+            }
+            TextButton(
+                onClick = onCancel,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            ) {
+                Text("取消")
+            }
+        } else {
+            DeleteThumbStrip(assets)
+            if (assets.isNotEmpty()) Spacer(Modifier.height(12.dp))
+            Text(
+                text = "删除 $count 项？",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "将同时从手机相册删除，无法撤销。部分授权下，没有权限的素材会跳过。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = if (manageReady) onDeleteDirect else onDeleteViaSystem,
+                modifier = Modifier.fillMaxWidth().height(44.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                ),
+            ) {
+                Text(
+                    text = "删除 $count 项",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            TextButton(
+                onClick = onCancel,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            ) {
+                Text("取消")
+            }
+            if (manageReady) {
+                Text(
+                    text = "已允许「管理照片和视频」，不会再弹系统确认框",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                )
+            }
+        }
+    }
+}
+
+/** Up to three selected thumbnails plus a “+N” chip, matching the delete confirmation. */
+@Composable
+private fun DeleteThumbStrip(assets: List<MediaAsset>) {
+    if (assets.isEmpty()) return
+    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        assets.take(3).forEach { asset ->
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainer),
+            ) {
+                AsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current)
+                        .data(asset.uri)
+                        .crossfade(120)
+                        .memoryCacheKey("${asset.id}-${asset.dateModifiedMs}")
+                        .build(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        if (assets.size > 3) {
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "+${assets.size - 3}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
