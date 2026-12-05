@@ -14,8 +14,12 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             MediaFilterTheme {
-                MediaFilterApp()
+                MediaFilterApp(startPage = intent.getIntExtra(EXTRA_PAGE, 0))
             }
         }
+    }
+
+    companion object {
+        const val EXTRA_PAGE = "page"
     }
 }

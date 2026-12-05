@@ -1,9 +1,11 @@
 package com.yvgui.mediafilter.ui
 
+import android.Manifest
 import android.app.Activity
 import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
+import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.MediaStore
 import androidx.activity.compose.BackHandler
@@ -32,7 +34,9 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -47,7 +51,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.yvgui.mediafilter.MediaFilterApplication
 import com.yvgui.mediafilter.domain.model.MediaAsset
 import com.yvgui.mediafilter.ui.albums.AlbumDestination
 import com.yvgui.mediafilter.ui.albums.AlbumDetailRoute
@@ -69,6 +75,7 @@ import com.yvgui.mediafilter.data.repository.MediaActionsRepository
 import com.yvgui.mediafilter.ui.gallery.GalleryRoute
 import com.yvgui.mediafilter.ui.search.SearchRoute
 import com.yvgui.mediafilter.ui.settings.CloudSettingsRoute
+import com.yvgui.mediafilter.ui.tasks.BatchActionSheet
 import com.yvgui.mediafilter.ui.tasks.TaskCenterRoute
 import com.yvgui.mediafilter.ui.viewer.MediaViewerScreen
 import com.yvgui.mediafilter.ui.viewer.ViewerRequest
@@ -83,8 +90,10 @@ private sealed interface Overlay {
 }
 
 @Composable
-fun MediaFilterApp(modifier: Modifier = Modifier) {
+fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val app = context.applicationContext as MediaFilterApplication
+    val processingManager = app.processingManager
     val scope = rememberCoroutineScope()
     val manualRepository = remember { ManualAlbumRepository(context) }
     val actionsRepository = remember { MediaActionsRepository(context) }
@@ -100,8 +109,27 @@ fun MediaFilterApp(modifier: Modifier = Modifier) {
     var createAlbumOpen by remember { mutableStateOf(false) }
     var panel by remember { mutableStateOf<SelectionPanelState?>(null) }
     var pendingDelete by remember { mutableStateOf<List<MediaAsset>>(emptyList()) }
+    var batchOpen by remember { mutableStateOf(false) }
 
-    val pagerState = rememberPagerState(pageCount = { 3 })
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { }
+
+    fun ensureNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    val pagerState = rememberPagerState(
+        initialPage = startPage.coerceIn(0, 2),
+        pageCount = { 3 },
+    )
     val floatingBarVisible =
         viewer == null && (selection.isActive || overlay == null)
 
@@ -213,6 +241,7 @@ fun MediaFilterApp(modifier: Modifier = Modifier) {
     }
     BackHandler(enabled = viewer != null) { viewer = null }
     BackHandler(enabled = panel != null) { panel = null }
+    BackHandler(enabled = batchOpen) { batchOpen = false }
     BackHandler(enabled = selection.isActive) { selection.clear() }
 
     // Leaving selection (back or deselecting the last tile) also drops any open panel.
@@ -335,6 +364,9 @@ fun MediaFilterApp(modifier: Modifier = Modifier) {
                                         selection.clear()
                                         overlay = Overlay.Settings
                                     },
+                                    onGoGallery = {
+                                        scope.launch { pagerState.animateScrollToPage(0) }
+                                    },
                                 )
                             }
                         }
@@ -352,10 +384,11 @@ fun MediaFilterApp(modifier: Modifier = Modifier) {
                         onSelect = { index ->
                             scope.launch { pagerState.animateScrollToPage(index) }
                         },
+                        onBatch = { batchOpen = true },
                         onOpenWith = {
                             panel = SelectionPanelState(
                                 type = SelectionPanelType.OPEN_WITH,
-                                sourceIndex = 0,
+                                sourceIndex = 1,
                                 asset = selection.selected.firstOrNull(),
                                 count = selection.count,
                             )
@@ -363,14 +396,14 @@ fun MediaFilterApp(modifier: Modifier = Modifier) {
                         onAddToAlbum = {
                             panel = SelectionPanelState(
                                 type = SelectionPanelType.ALBUM,
-                                sourceIndex = 1,
+                                sourceIndex = 2,
                                 count = selection.count,
                             )
                         },
                         onInfo = {
                             panel = SelectionPanelState(
                                 type = SelectionPanelType.INFO,
-                                sourceIndex = 2,
+                                sourceIndex = 3,
                                 asset = selection.selected.firstOrNull(),
                                 count = 1,
                             )
@@ -378,7 +411,7 @@ fun MediaFilterApp(modifier: Modifier = Modifier) {
                         onDelete = {
                             panel = SelectionPanelState(
                                 type = SelectionPanelType.DELETE,
-                                sourceIndex = 3,
+                                sourceIndex = 4,
                                 count = selection.count,
                             )
                         },
@@ -407,6 +440,34 @@ fun MediaFilterApp(modifier: Modifier = Modifier) {
                 }
             }
         }
+    }
+    if (batchOpen) {
+        BatchActionSheet(
+            assets = selection.selected,
+            manager = processingManager,
+            onDismiss = { batchOpen = false },
+            onEnqueued = { _, accepted, rejected ->
+                batchOpen = false
+                selection.clear()
+                ensureNotificationPermission()
+                scope.launch {
+                    val message = if (rejected > 0) {
+                        "已加入 $accepted 项，跳过 $rejected 项"
+                    } else {
+                        "已加入任务：$accepted 项"
+                    }
+                    val result = snackbarHostState.showSnackbar(
+                        message = message,
+                        actionLabel = "查看",
+                        withDismissAction = false,
+                        duration = SnackbarDuration.Long,
+                    )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        pagerState.animateScrollToPage(2)
+                    }
+                }
+            },
+        )
     }
     if (createAlbumOpen) {
         CreateAlbumDialog(
@@ -444,6 +505,7 @@ private fun FloatingBarsHost(
     selection: SelectionController,
     pagerState: PagerState,
     onSelect: (Int) -> Unit,
+    onBatch: () -> Unit,
     onOpenWith: () -> Unit,
     onAddToAlbum: () -> Unit,
     onInfo: () -> Unit,
@@ -473,6 +535,7 @@ private fun FloatingBarsHost(
             FloatingBarSlot {
                 SelectionBar(
                     count = selection.count,
+                    onBatch = onBatch,
                     onOpenWith = onOpenWith,
                     onAddToAlbum = onAddToAlbum,
                     onInfo = onInfo,

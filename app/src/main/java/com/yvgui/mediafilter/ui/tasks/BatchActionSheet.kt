@@ -20,6 +20,7 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -30,32 +31,86 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-
-private enum class BatchMode { COMPRESS, REMUX }
+import com.yvgui.mediafilter.data.process.ProcessingManager
+import com.yvgui.mediafilter.domain.model.MediaAsset
+import com.yvgui.mediafilter.domain.model.MediaType
+import com.yvgui.mediafilter.domain.process.PreflightReport
+import com.yvgui.mediafilter.domain.process.ProcessKind
+import com.yvgui.mediafilter.domain.process.ProcessPreset
+import java.util.Locale
+import kotlinx.coroutines.launch
 
 /**
- * Stage D parameter sheet, UI only. Shows the preflight warning and the
- * estimated output range from the design doc without starting any work.
+ * Stage D parameter sheet backed by a real preflight. Nothing is written here; the
+ * accepted items are only inserted into the queue when the primary button is pressed.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BatchActionSheet(
+    assets: List<MediaAsset>,
+    manager: ProcessingManager,
     onDismiss: () -> Unit,
-    onStart: (count: Int, title: String) -> Unit,
+    onEnqueued: (taskId: Long, accepted: Int, rejected: Int) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var mode by remember { mutableStateOf(BatchMode.COMPRESS) }
-    var preset by remember { mutableStateOf("720p") }
+    val scope = rememberCoroutineScope()
+    var mode by remember { mutableStateOf(ProcessKind.COMPRESS) }
+    var preset by remember { mutableStateOf(ProcessPreset.DEFAULT) }
+    var report by remember { mutableStateOf<PreflightReport?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var starting by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(mode, preset) {
+        loading = true
+        failure = null
+        report = runCatching { manager.preflight(assets, mode, preset) }
+            .onFailure { failure = it.message ?: "预检失败" }
+            .getOrNull()
+        loading = false
+    }
+
+    val videoCount = assets.count { it.type == MediaType.VIDEO }
+    val imageCount = assets.size - videoCount
+    val totalBytes = assets.sumOf { it.sizeBytes }
+    val accepted = report?.accepted?.size ?: 0
+    val rejected = report?.rejected?.size ?: 0
+    val canStart = report?.canStart == true && !loading && !starting
+
+    fun start() {
+        val current = report ?: return
+        if (!current.canStart) return
+        starting = true
+        failure = null
+        scope.launch {
+            runCatching { manager.enqueue(current) }
+                .onSuccess { taskId ->
+                    starting = false
+                    if (taskId > 0) {
+                        onEnqueued(taskId, current.accepted.size, current.rejected.size)
+                    } else {
+                        failure = "没有可加入任务的文件"
+                    }
+                }
+                .onFailure {
+                    starting = false
+                    failure = it.message ?: "加入任务失败"
+                }
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -77,7 +132,12 @@ fun BatchActionSheet(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "12 项已选 · 8 视频 · 4 图片 · 共 1.8 GB",
+                text = if (mode == ProcessKind.REMUX) {
+                    "所选 $videoCount 个视频 · 共 ${formatSize(totalBytes)}"
+                } else {
+                    "${assets.size} 项已选 · $videoCount 视频 · $imageCount 图片 · " +
+                        "共 ${formatSize(totalBytes)}"
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -88,21 +148,21 @@ fun BatchActionSheet(
                     icon = Icons.Outlined.Compress,
                     title = "压缩",
                     subtitle = "分辨率降档，体积更小",
-                    selected = mode == BatchMode.COMPRESS,
-                    onClick = { mode = BatchMode.COMPRESS },
+                    selected = mode == ProcessKind.COMPRESS,
+                    onClick = { mode = ProcessKind.COMPRESS },
                     modifier = Modifier.weight(1f),
                 )
                 ModeCard(
                     icon = Icons.Outlined.Movie,
                     title = "转封装",
                     subtitle = "H.264 / AAC，画质不变",
-                    selected = mode == BatchMode.REMUX,
-                    onClick = { mode = BatchMode.REMUX },
+                    selected = mode == ProcessKind.REMUX,
+                    onClick = { mode = ProcessKind.REMUX },
                     modifier = Modifier.weight(1f),
                 )
             }
 
-            if (mode == BatchMode.COMPRESS) {
+            if (mode == ProcessKind.COMPRESS) {
                 Spacer(Modifier.height(18.dp))
                 Text(
                     text = "输出分辨率",
@@ -111,17 +171,21 @@ fun BatchActionSheet(
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("1080p", "720p", "480p").forEach { option ->
+                    ProcessPreset.entries.forEach { option ->
                         FilterChip(
                             selected = preset == option,
                             onClick = { preset = option },
-                            label = { Text(option) },
+                            label = { Text(option.label) },
                         )
                     }
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "预计输出 1.1–1.4 GB · 原文件不会被修改",
+                    text = if (loading) {
+                        "正在读取文件信息…"
+                    } else {
+                        "预计输出 ${formatRange(report)} · 原文件不会被修改"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -140,7 +204,7 @@ fun BatchActionSheet(
                         )
                         Spacer(Modifier.height(3.dp))
                         Text(
-                            text = "只换容器，不重新编码；预计 840 MB。含不支持的编码时自动跳过。",
+                            text = "只换容器，不重新编码；原文件不会被修改。含不支持的编码时自动跳过。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -153,51 +217,82 @@ fun BatchActionSheet(
             SpecRow("音频编码", "AAC · 128 kbps")
             SpecRow(
                 "处理引擎",
-                if (mode == BatchMode.COMPRESS) "硬件压缩 · Media3 Transformer" else "FFmpeg 转封装 · -c copy",
+                if (mode == ProcessKind.COMPRESS) {
+                    "Media3 Transformer · 硬件压缩"
+                } else {
+                    "FFmpeg 转封装 · -c copy"
+                },
             )
             SpecRow("输出目录", "Movies/MediaFilter")
 
-            if (mode == BatchMode.COMPRESS) {
-                Spacer(Modifier.height(14.dp))
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.08f),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        Icon(
-                            Icons.Outlined.ErrorOutline,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.size(8.dp))
-                        Text(
-                            text = "1 个 MKV 含暂不支持的视频编码，加入队列后将跳过并保留原文件。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
+            if (loading) {
+                Spacer(Modifier.height(16.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.size(10.dp))
+                    Text(
+                        text = "正在预检 ${assets.size} 项…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
+            }
+
+            if (!loading && report != null) {
+                if (report!!.storageShort) {
+                    Spacer(Modifier.height(14.dp))
+                    WarningBox(
+                        title = "可用空间不足",
+                        detail = "预计需要 ${formatSize(report!!.requiredBytes)}，当前可用 " +
+                            "${formatSize(report!!.freeBytes)}。清理后重试。",
+                        error = true,
+                    )
+                }
+                if (rejected > 0) {
+                    Spacer(Modifier.height(14.dp))
+                    WarningBox(
+                        title = "$rejected 项将跳过，原文件保留",
+                        detail = report!!.rejected.take(3).joinToString("\n") {
+                            "${it.displayName} · ${it.reason}"
+                        } + if (rejected > 3) "\n其他 ${rejected - 3} 项" else "",
+                        error = mode == ProcessKind.REMUX || accepted == 0,
+                    )
+                }
+                report!!.warnings.forEach { warning ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = warning,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            failure?.let {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
 
             Spacer(Modifier.height(20.dp))
             Button(
-                onClick = {
-                    if (mode == BatchMode.COMPRESS) {
-                        onStart(11, "压缩")
-                    } else {
-                        onStart(12, "转封装")
-                    }
-                },
+                onClick = ::start,
+                enabled = canStart,
                 modifier = Modifier.fillMaxWidth().height(52.dp),
                 shape = RoundedCornerShape(18.dp),
             ) {
                 Text(
-                    text = if (mode == BatchMode.COMPRESS) "开始压缩 11 项" else "开始转封装 12 项",
+                    text = primaryLabel(
+                        mode = mode,
+                        loading = loading,
+                        starting = starting,
+                        accepted = accepted,
+                        rejected = rejected,
+                        hasReport = report != null,
+                    ),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -208,6 +303,84 @@ fun BatchActionSheet(
                 shape = RoundedCornerShape(18.dp),
             ) {
                 Text("取消")
+            }
+        }
+    }
+}
+
+private fun primaryLabel(
+    mode: ProcessKind,
+    loading: Boolean,
+    starting: Boolean,
+    accepted: Int,
+    rejected: Int,
+    hasReport: Boolean,
+): String {
+    if (loading) return "正在预检…"
+    if (starting) return "正在加入任务…"
+    if (!hasReport) return "预检失败"
+    if (accepted == 0) {
+        return if (mode == ProcessKind.REMUX) "没有可转封装的视频" else "没有可处理的项"
+    }
+    if (rejected > 0) return "跳过并继续 $accepted 项"
+    return "开始${mode.title} $accepted 项"
+}
+
+private fun formatRange(report: PreflightReport?): String {
+    if (report == null || report.accepted.isEmpty()) return "—"
+    return "${formatSize(report.estimatedLowBytes)}–${formatSize(report.estimatedHighBytes)}"
+}
+
+internal fun formatSize(bytes: Long): String {
+    if (bytes <= 0) return "0 B"
+    val units = arrayOf("B", "KB", "MB", "GB")
+    var value = bytes.toDouble()
+    var index = 0
+    while (value >= 1024 && index < units.lastIndex) {
+        value /= 1024
+        index++
+    }
+    return if (index == 0) {
+        "${value.toLong()} ${units[index]}"
+    } else {
+        String.format(Locale.US, "%.1f %s", value, units[index])
+    }
+}
+
+@Composable
+private fun WarningBox(title: String, detail: String, error: Boolean) {
+    val color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = color.copy(alpha = 0.08f),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Icon(
+                Icons.Outlined.ErrorOutline,
+                contentDescription = null,
+                tint = color,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.size(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 5,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

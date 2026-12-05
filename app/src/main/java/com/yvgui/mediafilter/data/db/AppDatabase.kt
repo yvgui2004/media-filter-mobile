@@ -6,6 +6,9 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.yvgui.mediafilter.data.process.ProcessDao
+import com.yvgui.mediafilter.data.process.ProcessItemEntity
+import com.yvgui.mediafilter.data.process.ProcessTaskEntity
 
 @Database(
     entities = [
@@ -17,8 +20,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ManualAlbumEntity::class,
         ManualAlbumAssetEntity::class,
         AssetHashEntity::class,
+        ProcessTaskEntity::class,
+        ProcessItemEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -34,6 +39,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun manualAlbumDao(): ManualAlbumDao
 
     abstract fun assetHashDao(): AssetHashDao
+
+    abstract fun processDao(): ProcessDao
 
     companion object {
         @Volatile
@@ -115,13 +122,82 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `process_task` (
+                      `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                      `kind` INTEGER NOT NULL,
+                      `preset` INTEGER NOT NULL,
+                      `engine` TEXT NOT NULL,
+                      `state` INTEGER NOT NULL,
+                      `pause_reason` INTEGER NOT NULL,
+                      `total_items` INTEGER NOT NULL,
+                      `done_items` INTEGER NOT NULL,
+                      `failed_items` INTEGER NOT NULL,
+                      `input_bytes` INTEGER NOT NULL,
+                      `output_bytes` INTEGER NOT NULL,
+                      `saved_bytes` INTEGER NOT NULL,
+                      `current_name` TEXT,
+                      `last_error` TEXT,
+                      `created_at_ms` INTEGER NOT NULL,
+                      `updated_at_ms` INTEGER NOT NULL,
+                      `finished_at_ms` INTEGER
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_process_task_state` " +
+                        "ON `process_task` (`state`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_process_task_created_at_ms` " +
+                        "ON `process_task` (`created_at_ms`)",
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `process_item` (
+                      `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                      `task_id` INTEGER NOT NULL,
+                      `asset_id` INTEGER NOT NULL,
+                      `uri` TEXT NOT NULL,
+                      `display_name` TEXT NOT NULL,
+                      `media_type` INTEGER NOT NULL,
+                      `mime` TEXT NOT NULL,
+                      `input_bytes` INTEGER NOT NULL,
+                      `duration_ms` INTEGER NOT NULL,
+                      `width` INTEGER NOT NULL,
+                      `height` INTEGER NOT NULL,
+                      `state` INTEGER NOT NULL,
+                      `output_uri` TEXT,
+                      `output_bytes` INTEGER NOT NULL,
+                      `error_code` TEXT,
+                      `error_message` TEXT,
+                      `started_at_ms` INTEGER,
+                      `finished_at_ms` INTEGER,
+                      FOREIGN KEY(`task_id`) REFERENCES `process_task`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_process_item_task_id` " +
+                        "ON `process_item` (`task_id`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_process_item_task_id_state` " +
+                        "ON `process_item` (`task_id`, `state`)",
+                )
+            }
+        }
+
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext,
                 AppDatabase::class.java,
                 "media_filter.db",
             )
-                .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .fallbackToDestructiveMigration()
                 .build()
                 .also { instance = it }

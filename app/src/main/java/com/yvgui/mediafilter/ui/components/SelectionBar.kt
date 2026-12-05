@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LibraryAdd
@@ -28,17 +29,21 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
+/** Number of equal cells in the multi-select bar; the secondary island uses it as pivot. */
+internal const val SelectionBarSlots = 6
+
 /**
- * Multi-select bar. Icon-only and symmetric, five equal cells:
- * open with · add to album · info · delete · share. Exiting selection is done with the
- * system back gesture or by deselecting the last item.
+ * Multi-select bar. Icon-only and symmetric, six equal cells:
+ * batch process · open with · add to album · info · delete · share. Exiting selection is
+ * done with the system back gesture or by deselecting the last item.
  *
- * The first four actions open the secondary island; share goes straight to the system
- * share sheet.
+ * Batch processing opens a parameter sheet; the next four actions open the secondary
+ * island; share goes straight to the system share sheet.
  */
 @Composable
 fun SelectionBar(
     count: Int,
+    onBatch: () -> Unit,
     onOpenWith: () -> Unit,
     onAddToAlbum: () -> Unit,
     onInfo: () -> Unit,
@@ -60,6 +65,7 @@ fun SelectionBar(
             modifier = Modifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            BarAction(Icons.Outlined.Compress, "批量处理", onClick = onBatch)
             BarAction(
                 icon = Icons.Outlined.OpenInNew,
                 label = "用其他应用打开",

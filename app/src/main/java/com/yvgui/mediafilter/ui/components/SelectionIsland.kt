@@ -166,7 +166,7 @@ fun SelectionIslandOverlay(
 
     val current = shown ?: return
     val origin = TransformOrigin(
-        pivotFractionX = (current.sourceIndex + 0.5f) / 5f,
+        pivotFractionX = (current.sourceIndex + 0.5f) / SelectionBarSlots,
         pivotFractionY = 1f,
     )
 
