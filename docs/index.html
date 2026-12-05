@@ -297,7 +297,7 @@
   <section class="hero">
     <div class="wrap hero-grid">
       <div>
-        <span class="eyebrow">Android · 本地优先 · v0.5.0</span>
+        <span class="eyebrow">Android · 本地优先 · v0.5.1</span>
         <h1>相册里的内容，<br><em>搜得到</em>，找得回。</h1>
         <p class="lead">
           按内容、标签、文件名，甚至图里的文字找到照片。智能相册自动按日归类，
@@ -386,26 +386,26 @@
       <div class="release">
         <div>
           <span class="eyebrow">What's new</span>
-          <h2>0.5.0<br>离线文字识别</h2>
-          <p>中文模型随 APK 打包，没有 Google Play 服务的设备也能识别。全库自动排队，扫描进度和失败项都在任务中心。</p>
-          <span class="version-chip">v0.5.0 · versionCode 11 · 2026-12-05</span>
+          <h2>0.5.1<br>后台继续识别</h2>
+          <p>文字识别不再要求停留在 App 里。前台服务与唤醒锁让全库识别在切到后台后继续跑，通知栏随时看进度。</p>
+          <span class="version-chip">v0.5.1 · versionCode 12 · 2026-12-05</span>
         </div>
         <ul>
           <li>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7"/></svg>
-            <div><b>全库离线中文 OCR</b><span>2 路并行、暂停/继续/重试失败项；识别文本写入 Room v11。</span></div>
+            <div><b>切后台继续识别</b><span>OCR 运行时启动前台服务并持有唤醒锁，回微信、刷网页都不打断进度。</span></div>
           </li>
           <li>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7"/></svg>
-            <div><b>图内文字搜索与复制</b><span>搜索框按子串匹配图内文字，查看器信息面板可一键复制全文。</span></div>
+            <div><b>常驻进度通知</b><span>通知栏显示「已完成 X / Y 项」，点通知直达任务中心，可直接暂停。</span></div>
           </li>
           <li>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7"/></svg>
-            <div><b>关键词 → 标签规则</b><span>命中即打标签，对已识别素材立即回溯生效，删除规则时回收标签。</span></div>
+            <div><b>自动释放资源</b><span>识别完成、暂停或失败时服务与唤醒锁自动退出，不留下常驻通知。</span></div>
           </li>
           <li>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7"/></svg>
-            <div><b>云端打标 4 路并发</b><span>20 项批次 38.4 s → 7.4 s，429 自动降级，成功结果不再重复入队。</span></div>
+            <div><b>厂商省电提示</b><span>OriginOS 等系统会冻结熄屏后的后台应用，README 给出「允许后台耗电」的设置路径。</span></div>
           </li>
         </ul>
       </div>
@@ -442,10 +442,10 @@
     <div class="wrap download-grid">
       <div>
         <span class="eyebrow">Download</span>
-        <h2>下载 Media Filter 0.5.0</h2>
+        <h2>下载 Media Filter 0.5.1</h2>
         <p>从 GitHub Releases 下载，使用本机证书签名。安装前需允许浏览器或文件管理器「安装未知来源应用」。</p>
         <div class="hero-actions">
-          <a class="btn btn-primary" href="https://github.com/yvgui2004/media-filter-mobile/releases/tag/v0.5.0">查看完整更新日志</a>
+          <a class="btn btn-primary" href="https://github.com/yvgui2004/media-filter-mobile/releases/tag/v0.5.1">查看完整更新日志</a>
           <a class="btn btn-ghost" href="https://github.com/yvgui2004/media-filter-mobile/releases">历史版本</a>
         </div>
       </div>

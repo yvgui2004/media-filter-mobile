@@ -39,6 +39,8 @@ Media Filter Mobile 是一个本地优先的 Android 相册工具：索引、识
 - `READ_EXTERNAL_STORAGE` / `WRITE_EXTERNAL_STORAGE`：仅 Android 12 及以下用于读取相册；写入只用于导出处理结果。
 - `MANAGE_MEDIA`：Android 12+ 的「管理照片和视频」特殊权限，可选。授予后删除由 App 自己确认并直接完成，不再弹系统的白色授权框；不授予时仍走系统删除授权。
 - `INTERNET` / `ACCESS_NETWORK_STATE`：仅在云端识别启用并确认上传时访问你配置的端点；同时用于判断网络与 Wi-Fi 状态。
-- `POST_NOTIFICATIONS`：批量处理与云端识别完成后的结果通知。
+- `POST_NOTIFICATIONS`：离线 OCR 的后台进度通知，以及批量处理与云端识别完成后的结果通知。
+- `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_SPECIAL_USE`：离线 OCR 运行时启动前台服务，切换到其他 App 后继续识别；通知栏会持续显示进度，可随时暂停。
+- `WAKE_LOCK`：熄屏后保持 CPU 清醒以完成识别，仅在 OCR 运行期间持有，识别结束或暂停后立即释放。
 
-你可以随时在系统设置里撤销这些权限。撤销后 App 只显示已获授权范围内的内容。
+你可以随时在系统设置里撤销这些权限。撤销后 App 只显示已获授权范围内的内容。部分厂商系统（如 OriginOS）自带的应用冻结策略仍可能中止后台识别，需要在系统电池设置里把本 App 设为「允许后台耗电」。

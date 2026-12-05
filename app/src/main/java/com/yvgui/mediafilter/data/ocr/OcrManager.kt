@@ -160,6 +160,10 @@ class OcrManager(context: Context) {
                     Log.i(TAG, "No pending assets for OCR")
                     return@launch
                 }
+                // Recognition can take minutes; the foreground service keeps the process
+                // alive and holds a wake lock while the app is in the background or the
+                // screen is off. The finally block below stops it when the run ends.
+                OcrService.start(appContext)
                 runWorkers()
             } catch (e: CancellationException) {
                 throw e
@@ -168,6 +172,8 @@ class OcrManager(context: Context) {
                 _lastError.value = e.message ?: "文字识别中断"
             } finally {
                 _running.value = false
+                // The service only mirrors progress; the run itself owns when it ends.
+                OcrService.stop(appContext)
             }
         }
     }
@@ -394,10 +400,10 @@ class OcrManager(context: Context) {
         }
     }
 
-    private companion object {
-        const val TAG = "OcrManager"
+    companion object {
         const val WORKERS = 2
-        const val MAX_KEYWORD_LENGTH = 20
+        private const val TAG = "OcrManager"
+        private const val MAX_KEYWORD_LENGTH = 20
         const val TIMEOUT_MS = 25_000L
         const val AUTO_START_DELAY_MS = 3_000L
         const val TAG_BATCH = 500
