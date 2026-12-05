@@ -13,8 +13,8 @@ android {
         applicationId = "com.yvgui.mediafilter"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "0.4.0"
+        versionCode = 11
+        versionName = "0.5.0"
     }
 
     signingConfigs {
@@ -26,6 +26,17 @@ android {
                 keyAlias = providers.gradleProperty("MEDIAFILTER_RELEASE_KEY_ALIAS").orNull
                 keyPassword = providers.gradleProperty("MEDIAFILTER_RELEASE_KEY_PASSWORD").orNull
             }
+        }
+    }
+
+    // The bundled Chinese OCR model and FFmpegKit native libraries make a universal
+    // APK large. Publish one package per common ABI plus the universal fallback.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = true
         }
     }
 
@@ -84,6 +95,10 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.coil-kt:coil-video:2.7.0")
 
+    // Real backdrop blur for the liquid-glass islands (RenderEffect on API 31+,
+    // translucent fallback below). 1.1.1 is the last build on Compose 1.7 / Kotlin 2.0.
+    implementation("dev.chrisbanes.haze:haze:1.1.1")
+
     implementation("androidx.media3:media3-transformer:1.5.1")
     implementation("androidx.media3:media3-effect:1.5.1")
     implementation("androidx.media3:media3-common:1.5.1")
@@ -92,6 +107,10 @@ dependencies {
 
     implementation("com.google.mediapipe:tasks-vision:0.10.14")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+
+    // Offline Chinese OCR. The bundled model keeps recognition working on devices
+    // without Google Play services (the target market); it adds ~15-20 MB to the APK.
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
 
     // FFmpegKitNext maintained fork, Free tier (LGPL-3.0), arm64-v8a only.
     implementation(files("../libs/ffmpeg-kit-free-71-7.1.5.aar"))

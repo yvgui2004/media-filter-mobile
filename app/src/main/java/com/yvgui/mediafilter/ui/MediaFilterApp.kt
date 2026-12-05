@@ -13,20 +13,20 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -85,15 +85,18 @@ import com.yvgui.mediafilter.ui.albums.AlbumDetailRoute
 import com.yvgui.mediafilter.ui.albums.DuplicateAlbumRoute
 import com.yvgui.mediafilter.ui.albums.ManualAlbumDetailRoute
 import com.yvgui.mediafilter.ui.albums.SmartAlbumsRoute
-import com.yvgui.mediafilter.ui.components.CreateAlbumDialog
+import com.yvgui.mediafilter.ui.components.AlbumNameIsland
 import com.yvgui.mediafilter.ui.components.FloatingBarController
 import com.yvgui.mediafilter.ui.components.FloatingNavIsland
+import com.yvgui.mediafilter.ui.components.GlassTone
 import com.yvgui.mediafilter.ui.components.LocalFloatingBarController
 import com.yvgui.mediafilter.ui.components.SelectionBar
 import com.yvgui.mediafilter.ui.components.SelectionController
 import com.yvgui.mediafilter.ui.components.SelectionIslandOverlay
 import com.yvgui.mediafilter.ui.components.SelectionPanelState
 import com.yvgui.mediafilter.ui.components.SelectionPanelType
+import com.yvgui.mediafilter.ui.components.floatingEnter
+import com.yvgui.mediafilter.ui.components.floatingExit
 import com.yvgui.mediafilter.ui.components.rememberSelectionController
 import com.yvgui.mediafilter.data.repository.ManualAlbumRepository
 import com.yvgui.mediafilter.data.repository.MediaActionsRepository
@@ -105,6 +108,8 @@ import com.yvgui.mediafilter.ui.tasks.LocalFailureSheet
 import com.yvgui.mediafilter.ui.tasks.TaskCenterRoute
 import com.yvgui.mediafilter.ui.viewer.MediaViewerScreen
 import com.yvgui.mediafilter.ui.viewer.ViewerRequest
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
 import kotlinx.coroutines.launch
 
 private sealed interface Overlay {
@@ -127,6 +132,7 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
     val floatingBarController = remember { FloatingBarController() }
     val stateHolder = rememberSaveableStateHolder()
     val snackbarHostState = remember { SnackbarHostState() }
+    val hazeState = remember { HazeState() }
     val manualAlbums by manualRepository.albums.collectAsStateWithLifecycle(emptyList())
     val cloudBatches by app.cloudUploadManager.batches.collectAsStateWithLifecycle(emptyList())
 
@@ -136,6 +142,8 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
     var lastViewer by remember { mutableStateOf<ViewerRequest?>(null) }
     var albumNotice by remember { mutableStateOf<String?>(null) }
     var createAlbumOpen by remember { mutableStateOf(false) }
+    var openCreatedAlbum by remember { mutableStateOf(false) }
+    var albumTarget by remember { mutableStateOf<List<MediaAsset>>(emptyList()) }
     var panel by remember { mutableStateOf<SelectionPanelState?>(null) }
     var pendingDelete by remember { mutableStateOf<List<MediaAsset>>(emptyList()) }
     var showLocalFailures by remember { mutableStateOf(false) }
@@ -205,13 +213,37 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
     fun openViewer(assets: List<MediaAsset>, index: Int) {
         if (assets.isEmpty()) return
         selection.clear()
+        panel = null
         val request = ViewerRequest(assets, index)
         lastViewer = request
         viewer = request
     }
 
     fun closeViewer() {
+        panel = null
         viewer = null
+    }
+
+    fun handleEnqueued(taskId: Long, accepted: Int, rejected: Int) {
+        selection.clear()
+        ensureNotificationPermission()
+        scope.launch {
+            val message = if (rejected > 0) {
+                "已加入 $accepted 项，跳过 $rejected 项"
+            } else {
+                "已加入任务：$accepted 项"
+            }
+            val result = snackbarHostState.showSnackbar(
+                message = message,
+                actionLabel = "查看",
+                withDismissAction = false,
+                duration = SnackbarDuration.Long,
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                if (viewer != null) closeViewer()
+                pagerState.animateScrollToPage(2)
+            }
+        }
     }
 
     fun shareAssets(assets: List<MediaAsset>) {
@@ -296,8 +328,9 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
         }
     }
 
-    fun addToAlbum(albumId: Long, albumName: String) {
-        val ids = selection.ids
+    fun addToAlbum(assets: List<MediaAsset>, albumId: Long, albumName: String) {
+        if (assets.isEmpty()) return
+        val ids = assets.map { it.id }
         scope.launch {
             manualRepository.addAssets(albumId, ids)
             selection.clear()
@@ -306,12 +339,27 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
     }
 
     fun createAlbumAndAdd(name: String) {
-        val ids = selection.ids
+        val targets = albumTarget
+        val openAfterCreate = openCreatedAlbum && targets.isEmpty()
         scope.launch {
             val id = manualRepository.create(name)
-            manualRepository.addAssets(id, ids)
+            if (targets.isNotEmpty()) {
+                manualRepository.addAssets(id, targets.map { it.id })
+            }
+            albumTarget = emptyList()
+            openCreatedAlbum = false
             selection.clear()
-            snackbarHostState.showSnackbar("已创建「$name」并添加 ${ids.size} 项")
+            if (openAfterCreate) {
+                overlay = Overlay.Manual(id, name)
+            } else {
+                snackbarHostState.showSnackbar(
+                    if (targets.isEmpty()) {
+                        "已创建「$name」"
+                    } else {
+                        "已创建「$name」并添加 ${targets.size} 项"
+                    },
+                )
+            }
         }
     }
 
@@ -328,8 +376,9 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
         cloudFailureBatchId = null
     }
     BackHandler(enabled = viewer != null) { closeViewer() }
-    BackHandler(enabled = panel != null) { panel = null }
     BackHandler(enabled = selection.isActive) { selection.clear() }
+    // Registered last so Back retracts an open secondary island before it leaves selection.
+    BackHandler(enabled = panel != null) { panel = null }
 
     // Leaving selection (back or deselecting the last tile) also drops any open panel.
     LaunchedEffect(selection.isActive) {
@@ -352,126 +401,155 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
             },
         ) { padding ->
             Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-                when {
-                    overlay != null -> {
-                        val current = overlay!!
-                        val key = when (current) {
-                            Overlay.Search -> "overlay-search"
-                            is Overlay.SavedFilter ->
-                                "overlay-saved-${current.destination.albumId}-${current.destination.title}"
-                            is Overlay.Manual -> "overlay-manual-${current.albumId}"
-                            Overlay.Duplicates -> "overlay-duplicates"
-                            Overlay.Settings -> "overlay-settings"
-                        }
-                        stateHolder.SaveableStateProvider(key) {
-                            when (current) {
-                                Overlay.Search -> SearchRoute(
-                                    onBack = { overlay = null },
-                                    onSaved = { saved ->
-                                        overlay = Overlay.SavedFilter(
-                                            AlbumDestination(saved.name, saved.filter, saved.id),
-                                        )
-                                        albumNotice = "已保存为智能相册"
-                                    },
-                                    selection = selection,
-                                    onOpenViewer = ::openViewer,
-                                )
-                                is Overlay.SavedFilter -> AlbumDetailRoute(
-                                    destination = current.destination,
-                                    notice = albumNotice,
-                                    onNoticeShown = { albumNotice = null },
-                                    onBack = { overlay = null },
-                                    selection = selection,
-                                    onOpenViewer = ::openViewer,
-                                )
-                                is Overlay.Manual -> ManualAlbumDetailRoute(
-                                    albumId = current.albumId,
-                                    fallbackTitle = current.title,
-                                    onBack = { overlay = null },
-                                    selection = selection,
-                                    onOpenViewer = ::openViewer,
-                                )
-                                Overlay.Duplicates -> DuplicateAlbumRoute(
-                                    onBack = { overlay = null },
-                                    selection = selection,
-                                    onOpenViewer = ::openViewer,
-                                    onDelete = { assets -> deleteAssets(assets) },
-                                )
-                                Overlay.Settings -> CloudSettingsRoute(
-                                    onBack = { overlay = null },
+                Box(modifier = Modifier.fillMaxSize().haze(hazeState)) {
+                    AnimatedContent(
+                        targetState = overlay,
+                        transitionSpec = {
+                            if (targetState != null) {
+                                // Push: the new page slides in from the right while the
+                                // page underneath fades away.
+                                (
+                                    slideInHorizontally(
+                                        animationSpec = tween(300, easing = FastOutSlowInEasing),
+                                    ) { it / 8 } + fadeIn(tween(200))
+                                    ).togetherWith(fadeOut(tween(120)))
+                            } else {
+                                // Pop: the page leaves to the right and the pager fades in.
+                                fadeIn(tween(240)).togetherWith(
+                                    slideOutHorizontally(
+                                        animationSpec = tween(240, easing = FastOutLinearInEasing),
+                                    ) { it / 8 } + fadeOut(tween(200)),
                                 )
                             }
-                        }
-                    }
-
-                    else -> HorizontalPager(
-                        state = pagerState,
-                        modifier = Modifier.fillMaxSize(),
-                        userScrollEnabled = !selection.isActive && !showLocalFailures &&
-                            cloudFailureBatchId == null,
-                        beyondViewportPageCount = 1,
-                    ) { page ->
-                        stateHolder.SaveableStateProvider("page-$page") {
-                            when (page) {
-                                0 -> GalleryRoute(
-                                    onOpenSearch = {
-                                        selection.clear()
-                                        overlay = Overlay.Search
-                                    },
-                                    onOpenSettings = {
-                                        selection.clear()
-                                        overlay = Overlay.Settings
-                                    },
-                                    selection = selection,
-                                    onOpenViewer = ::openViewer,
-                                    onShowFailures = {
-                                        selection.clear()
-                                        showLocalFailures = true
-                                    },
-                                )
-                                1 -> SmartAlbumsRoute(
-                                    onOpenAlbum = { destination ->
-                                        selection.clear()
-                                        overlay = Overlay.SavedFilter(destination)
-                                    },
-                                    onOpenManualAlbum = { id, title ->
-                                        selection.clear()
-                                        overlay = Overlay.Manual(id, title)
-                                    },
-                                    onOpenDuplicates = {
-                                        selection.clear()
-                                        overlay = Overlay.Duplicates
-                                    },
-                                    onOpenSearch = {
-                                        selection.clear()
-                                        overlay = Overlay.Search
-                                    },
-                                )
-                                else -> TaskCenterRoute(
-                                    onOpenSettings = {
-                                        selection.clear()
-                                        overlay = Overlay.Settings
-                                    },
-                                    onGoGallery = {
-                                        scope.launch { pagerState.animateScrollToPage(0) }
-                                    },
-                                    onDeleteAssets = { assets -> deleteAssets(assets) },
-                                    onShowLocalFailures = { showLocalFailures = true },
-                                    onShowCloudFailures = { cloudFailureBatchId = it },
-                                )
+                        },
+                        label = "overlay",
+                    ) { current ->
+                        if (current != null) {
+                            val key = when (current) {
+                                Overlay.Search -> "overlay-search"
+                                is Overlay.SavedFilter ->
+                                    "overlay-saved-${current.destination.albumId}-${current.destination.title}"
+                                is Overlay.Manual -> "overlay-manual-${current.albumId}"
+                                Overlay.Duplicates -> "overlay-duplicates"
+                                Overlay.Settings -> "overlay-settings"
+                            }
+                            stateHolder.SaveableStateProvider(key) {
+                                when (current) {
+                                    Overlay.Search -> SearchRoute(
+                                        onBack = { overlay = null },
+                                        onSaved = { saved ->
+                                            overlay = Overlay.SavedFilter(
+                                                AlbumDestination(saved.name, saved.filter, saved.id),
+                                            )
+                                            albumNotice = "已保存为智能相册"
+                                        },
+                                        selection = selection,
+                                        onOpenViewer = ::openViewer,
+                                    )
+                                    is Overlay.SavedFilter -> AlbumDetailRoute(
+                                        destination = current.destination,
+                                        notice = albumNotice,
+                                        onNoticeShown = { albumNotice = null },
+                                        onBack = { overlay = null },
+                                        selection = selection,
+                                        onOpenViewer = ::openViewer,
+                                    )
+                                    is Overlay.Manual -> ManualAlbumDetailRoute(
+                                        albumId = current.albumId,
+                                        fallbackTitle = current.title,
+                                        onBack = { overlay = null },
+                                        selection = selection,
+                                        onOpenViewer = ::openViewer,
+                                    )
+                                    Overlay.Duplicates -> DuplicateAlbumRoute(
+                                        onBack = { overlay = null },
+                                        selection = selection,
+                                        onOpenViewer = ::openViewer,
+                                        onDelete = { assets -> deleteAssets(assets) },
+                                    )
+                                    Overlay.Settings -> CloudSettingsRoute(
+                                        onBack = { overlay = null },
+                                    )
+                                }
+                            }
+                        } else {
+                            HorizontalPager(
+                                state = pagerState,
+                                modifier = Modifier.fillMaxSize(),
+                                userScrollEnabled = !selection.isActive && !showLocalFailures &&
+                                    cloudFailureBatchId == null,
+                                beyondViewportPageCount = 1,
+                            ) { page ->
+                                stateHolder.SaveableStateProvider("page-$page") {
+                                    when (page) {
+                                        0 -> GalleryRoute(
+                                            onOpenSearch = {
+                                                selection.clear()
+                                                overlay = Overlay.Search
+                                            },
+                                            onOpenSettings = {
+                                                selection.clear()
+                                                overlay = Overlay.Settings
+                                            },
+                                            selection = selection,
+                                            onOpenViewer = ::openViewer,
+                                            onShowFailures = {
+                                                selection.clear()
+                                                showLocalFailures = true
+                                            },
+                                        )
+                                        1 -> SmartAlbumsRoute(
+                                            onOpenAlbum = { destination ->
+                                                selection.clear()
+                                                overlay = Overlay.SavedFilter(destination)
+                                            },
+                                            onOpenManualAlbum = { id, title ->
+                                                selection.clear()
+                                                overlay = Overlay.Manual(id, title)
+                                            },
+                                            onOpenDuplicates = {
+                                                selection.clear()
+                                                overlay = Overlay.Duplicates
+                                            },
+                                            onOpenSearch = {
+                                                selection.clear()
+                                                overlay = Overlay.Search
+                                            },
+                                            onRequestCreateManual = {
+                                                selection.clear()
+                                                albumTarget = emptyList()
+                                                openCreatedAlbum = true
+                                                createAlbumOpen = true
+                                            },
+                                        )
+                                        else -> TaskCenterRoute(
+                                            onOpenSettings = {
+                                                selection.clear()
+                                                overlay = Overlay.Settings
+                                            },
+                                            onGoGallery = {
+                                                scope.launch { pagerState.animateScrollToPage(0) }
+                                            },
+                                            onDeleteAssets = { assets -> deleteAssets(assets) },
+                                            onShowLocalFailures = { showLocalFailures = true },
+                                            onShowCloudFailures = { cloudFailureBatchId = it },
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
 
-                if (viewer == null) {
+                if (overlay == null) {
                     FloatingBarsHost(
                         modifier = Modifier
                             .fillMaxWidth()
                             .align(Alignment.BottomCenter),
-                        islandVisible = overlay == null,
+                        islandVisible = viewer == null,
                         selection = selection,
                         pagerState = pagerState,
+                        hazeState = hazeState,
                         onSelect = { index ->
                             scope.launch { pagerState.animateScrollToPage(index) }
                         },
@@ -509,43 +587,36 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                         },
                         onShare = { shareAssets(selection.selected) },
                     )
+                }
+                if (viewer == null && overlay == null) {
                     SelectionIslandOverlay(
                         panel = panel,
                         albums = manualAlbums,
                         processingManager = processingManager,
+                        ocrManager = app.ocrManager,
                         manageAvailable = manageAvailable,
                         canManageMedia = canManageMedia,
                         onDismissPanel = { panel = null },
-                        onEnqueued = { _, accepted, rejected ->
-                            selection.clear()
-                            ensureNotificationPermission()
-                            scope.launch {
-                                val message = if (rejected > 0) {
-                                    "已加入 $accepted 项，跳过 $rejected 项"
-                                } else {
-                                    "已加入任务：$accepted 项"
-                                }
-                                val result = snackbarHostState.showSnackbar(
-                                    message = message,
-                                    actionLabel = "查看",
-                                    withDismissAction = false,
-                                    duration = SnackbarDuration.Long,
-                                )
-                                if (result == SnackbarResult.ActionPerformed) {
-                                    pagerState.animateScrollToPage(2)
-                                }
-                            }
+                        onEnqueued = { taskId, accepted, rejected ->
+                            handleEnqueued(taskId, accepted, rejected)
                         },
                         onPickAlbum = { id ->
                             addToAlbum(
+                                selection.selected.toList(),
                                 id,
                                 manualAlbums.firstOrNull { it.id == id }?.name ?: "相册",
                             )
                         },
-                        onCreateAlbum = { createAlbumOpen = true },
+                        onCreateAlbum = {
+                            albumTarget = selection.selected.toList()
+                            openCreatedAlbum = false
+                            createAlbumOpen = true
+                        },
                         onRequestManageMedia = { requestManageMedia() },
                         onDeleteDirect = { assets -> deleteAssets(assets) },
                         onDeleteViaSystem = { assets -> deleteAssets(assets) },
+                        hazeState = hazeState,
+                        tone = if (isSystemInDarkTheme()) GlassTone.Dark else GlassTone.Light,
                     )
                 }
 
@@ -603,8 +674,74 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                             request = request,
                             onClose = { closeViewer() },
                             onShare = { shareAssets(listOf(it)) },
+                            onOpenWith = { openWithSystem(listOf(it)) },
+                            onOpenPanel = { index, type, asset ->
+                                panel = SelectionPanelState(
+                                    type = type,
+                                    sourceIndex = index,
+                                    asset = asset,
+                                    count = 1,
+                                    assets = listOf(asset),
+                                )
+                            },
+                            panelOpen = panel != null,
+                            panelOverlay = { tone, haze, belowTopActions ->
+                                val currentPanel = panel
+                                SelectionIslandOverlay(
+                                    panel = currentPanel,
+                                    albums = manualAlbums,
+                                    processingManager = processingManager,
+                        ocrManager = app.ocrManager,
+                                    manageAvailable = manageAvailable,
+                                    canManageMedia = canManageMedia,
+                                    onDismissPanel = { panel = null },
+                                    onEnqueued = { taskId, accepted, rejected ->
+                                        handleEnqueued(taskId, accepted, rejected)
+                                    },
+                                    onPickAlbum = { id ->
+                                        addToAlbum(
+                                            currentPanel?.assets.orEmpty(),
+                                            id,
+                                            manualAlbums.firstOrNull { it.id == id }?.name
+                                                ?: "相册",
+                                        )
+                                    },
+                                    onCreateAlbum = {
+                                        albumTarget = currentPanel?.assets.orEmpty()
+                                        openCreatedAlbum = false
+                                        createAlbumOpen = true
+                                    },
+                                    onRequestManageMedia = { requestManageMedia() },
+                                    onDeleteDirect = { assets ->
+                                        closeViewer()
+                                        deleteAssets(assets)
+                                    },
+                                    onDeleteViaSystem = { assets ->
+                                        closeViewer()
+                                        deleteAssets(assets)
+                                    },
+                                    hazeState = haze,
+                                    tone = tone,
+                                    belowTopActions = belowTopActions,
+                                )
+                            },
                         )
                     }
+                }
+                if (createAlbumOpen) {
+                    AlbumNameIsland(
+                        visible = true,
+                        hazeState = hazeState,
+                        onDismiss = {
+                            createAlbumOpen = false
+                            albumTarget = emptyList()
+                            openCreatedAlbum = false
+                        },
+                        onConfirm = { name ->
+                            createAlbumOpen = false
+                            createAlbumAndAdd(name)
+                        },
+                    )
                 }
             }
         }
@@ -628,15 +765,6 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
             },
             dismissButton = {
                 TextButton(onClick = { pendingAssetDelete = emptyList() }) { Text("取消") }
-            },
-        )
-    }
-    if (createAlbumOpen) {
-        CreateAlbumDialog(
-            onDismiss = { createAlbumOpen = false },
-            onCreate = { name ->
-                createAlbumOpen = false
-                createAlbumAndAdd(name)
             },
         )
     }
@@ -727,9 +855,11 @@ private fun FloatingBarsHost(
     onDelete: () -> Unit,
     onShare: () -> Unit,
     modifier: Modifier = Modifier,
+    hazeState: HazeState? = null,
 ) {
     val suppressed = LocalFloatingBarController.current?.suppressed == true
     val selectionActive = selection.isActive
+    val tone = if (isSystemInDarkTheme()) GlassTone.Dark else GlassTone.Light
     Box(modifier = modifier) {
         AnimatedVisibility(
             visible = islandVisible && !selectionActive && !suppressed,
@@ -738,7 +868,12 @@ private fun FloatingBarsHost(
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
             FloatingBarSlot {
-                FloatingNavIsland(pagerState = pagerState, onSelect = onSelect)
+                FloatingNavIsland(
+                    pagerState = pagerState,
+                    onSelect = onSelect,
+                    hazeState = hazeState,
+                    tone = tone,
+                )
             }
         }
         AnimatedVisibility(
@@ -756,6 +891,8 @@ private fun FloatingBarsHost(
                     onInfo = onInfo,
                     onDelete = onDelete,
                     onShare = onShare,
+                    hazeState = hazeState,
+                    tone = tone,
                 )
             }
         }
@@ -774,16 +911,3 @@ private fun FloatingBarSlot(content: @Composable () -> Unit) {
         content()
     }
 }
-
-private fun floatingEnter(): EnterTransition =
-    fadeIn(animationSpec = tween(durationMillis = 140)) +
-        scaleIn(
-            initialScale = 0.82f,
-            animationSpec = spring(dampingRatio = 0.55f, stiffness = 450f),
-        ) +
-        slideInVertically(animationSpec = tween(durationMillis = 170)) { it / 3 }
-
-private fun floatingExit(): ExitTransition =
-    fadeOut(animationSpec = tween(durationMillis = 100)) +
-        scaleOut(targetScale = 0.88f, animationSpec = tween(durationMillis = 120)) +
-        slideOutVertically(animationSpec = tween(durationMillis = 130)) { it / 4 }

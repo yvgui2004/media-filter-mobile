@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -66,6 +65,7 @@ import com.yvgui.mediafilter.ui.components.MediaTile
 import com.yvgui.mediafilter.ui.components.SelectionController
 import com.yvgui.mediafilter.ui.components.mediaDragSelect
 import com.yvgui.mediafilter.ui.components.rememberMediaDragSelectState
+import com.yvgui.mediafilter.ui.components.safeNavigationBarBottom
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -165,18 +165,18 @@ fun DuplicateAlbumRoute(
             )
         },
     ) { padding ->
+        val bottomInset = safeNavigationBarBottom()
         LazyVerticalGrid(
             columns = GridCells.Fixed(3),
             state = gridState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .navigationBarsPadding()
                 .mediaDragSelect(dragState),
             contentPadding = PaddingValues(
                 start = 2.dp,
                 end = 2.dp,
-                bottom = if (selectionMode) FloatingBarContentPadding else 24.dp,
+                bottom = (if (selectionMode) FloatingBarContentPadding else 24.dp) + bottomInset,
             ),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),

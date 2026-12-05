@@ -22,8 +22,6 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -38,6 +36,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.HazeState
 import kotlin.math.roundToInt
 
 private data class IslandItem(
@@ -75,7 +74,10 @@ fun FloatingNavIsland(
     pagerState: PagerState,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    hazeState: HazeState? = null,
+    tone: GlassTone = GlassTone.Light,
 ) {
+    val style = animatedGlassStyle(tone)
     // The selected icon only changes when the pager rounds to another page. Reading the
     // raw offset here would recompose the whole island every frame during a swipe.
     val activeIndex by remember(pagerState) {
@@ -90,14 +92,13 @@ fun FloatingNavIsland(
     val underlineWidthPx = with(density) { UnderlineWidth.toPx() }
     val underlineBottomPx = with(density) { UnderlineBottomInset.toPx() }
 
-    Surface(
+    GlassSurface(
+        hazeState = hazeState,
+        tone = tone,
+        shape = FloatingBarShape,
         modifier = modifier
             .width(FloatingBarWidth)
             .height(FloatingBarHeight),
-        shape = FloatingBarShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 3.dp,
-        shadowElevation = 8.dp,
     ) {
         Box(
             modifier = Modifier
@@ -119,7 +120,7 @@ fun FloatingNavIsland(
                     .width(UnderlineWidth)
                     .height(UnderlineHeight)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary),
+                    .background(style.accent),
             )
             Row(modifier = Modifier.fillMaxHeight()) {
                 items.forEachIndexed { index, item ->
@@ -141,9 +142,9 @@ fun FloatingNavIsland(
                             imageVector = if (selected) item.selectedIcon else item.icon,
                             contentDescription = null,
                             tint = if (selected) {
-                                MaterialTheme.colorScheme.primary
+                                style.accent
                             } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                                style.content.copy(alpha = 0.86f)
                             },
                             modifier = Modifier
                                 .offset(y = IconLift)

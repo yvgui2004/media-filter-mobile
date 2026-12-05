@@ -94,6 +94,7 @@ fun MediaGrid(
     val assetsById = remember(flatAssets) { flatAssets.associateBy { it.id } }
     val dragState = rememberMediaDragSelectState(gridState, selection, assetsById)
     val selectionMode = selection.isActive
+    val bottomInset = safeNavigationBarBottom()
     val leadingCount = if (leading != null) 1 else 0
 
     val anchors = remember(shownSections, showHeaders, leadingCount) {
@@ -131,7 +132,7 @@ fun MediaGrid(
             contentPadding = PaddingValues(
                 start = 2.dp,
                 end = 2.dp,
-                bottom = if (selectionMode) FloatingBarContentPadding else normalBottomPadding,
+                bottom = (if (selectionMode) FloatingBarContentPadding else normalBottomPadding) + bottomInset,
             ),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),

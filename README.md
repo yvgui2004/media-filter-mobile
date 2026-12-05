@@ -3,7 +3,7 @@
 [![CI](https://github.com/yvgui2004/media-filter-mobile/actions/workflows/ci.yml/badge.svg)](https://github.com/yvgui2004/media-filter-mobile/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/yvgui2004/media-filter-mobile)](LICENSE)
 
-Android 端的「相册内容搜索 + 智能相册 + 找到就处理」。Sprint 0 技术验证已完成，v0.1 阶段 A（Room + 增量 MediaStore 同步 + 3 列图库首屏）、阶段 B（本地打标 worker）、阶段 C（搜索、筛选、智能相册）与阶段 D（批量压缩/转封装 + 持久化任务中心）已在真机或模拟器验收通过；0.1.1 补齐悬浮岛导航、全屏查看器、长按多选整理与重复图片相册；0.1.2 让悬浮岛真正浮在内容上，并加入长按拖动多选与 Q 弹切换；0.2.0 落地真实批量处理：预检、压缩、转封装、输出校验、暂停/继续/取消/重试、热暂停与任务持久化。0.3.0 落地阶段 E：可选的云端打标，走 OpenAI 兼容的 Chat Completions 协议，逐批确认、只上传缩略帧，标签与本地结果合并进搜索和智能相册。0.3.1 修复「查看并确认」需要等候选查询跑完才弹层的问题：点按立即弹出确认页并显示加载骨架，同时为候选排序补索引（Room v8）。0.4.0 补齐云端用量与参考费用、四家供应商预设、`content` 对象兼容，以及平台解不了的视频用 FFmpeg 兜底抽帧（Room v9）；连续失败 3 次的素材会打上「处理失败」状态标签并退出所有队列，任务中心可逐项重试或删除（Room v10）。仓库主入口已切到图库，Sprint 0 的 spike harness 保留在 `app/src/main/java/com/yvgui/mediafilter/spike/` 供回归。
+Android 端的「相册内容搜索 + 智能相册 + 找到就处理」。Sprint 0 技术验证已完成，v0.1 阶段 A（Room + 增量 MediaStore 同步 + 3 列图库首屏）、阶段 B（本地打标 worker）、阶段 C（搜索、筛选、智能相册）与阶段 D（批量压缩/转封装 + 持久化任务中心）已在真机或模拟器验收通过；0.1.1 补齐悬浮岛导航、全屏查看器、长按多选整理与重复图片相册；0.1.2 让悬浮岛真正浮在内容上，并加入长按拖动多选与 Q 弹切换；0.2.0 落地真实批量处理：预检、压缩、转封装、输出校验、暂停/继续/取消/重试、热暂停与任务持久化。0.3.0 落地阶段 E：可选的云端打标，走 OpenAI 兼容的 Chat Completions 协议，逐批确认、只上传缩略帧，标签与本地结果合并进搜索和智能相册。0.3.1 修复「查看并确认」需要等候选查询跑完才弹层的问题：点按立即弹出确认页并显示加载骨架，同时为候选排序补索引（Room v8）。0.4.0 补齐云端用量与参考费用、四家供应商预设、`content` 对象兼容，以及平台解不了的视频用 FFmpeg 兜底抽帧（Room v9）；连续失败 3 次的素材会打上「处理失败」状态标签并退出所有队列，任务中心可逐项重试或删除（Room v10）。0.5.0 加入全库离线文字识别：设备端 ML Kit 中文模型识别图内文字（Room v11），搜索框可按图内文字匹配，关键词规则能把文字命中变成标签；云端打标改为 4 路并发、遇 429 自动降级并复用连接，已成功处理（包括零标签结果）的素材不再重复入队；关闭查看器不再把图库滚回照片日期。仓库主入口已切到图库，Sprint 0 的 spike harness 保留在 `app/src/main/java/com/yvgui/mediafilter/spike/` 供回归。
 
 ## 界面
 
@@ -47,11 +47,11 @@ Android 端的「相册内容搜索 + 智能相册 + 找到就处理」。Sprint
 JAVA_HOME=C:/src/jdk17 ./gradlew :app:assembleDebug
 ```
 
-产物：`app/build/outputs/apk/debug/app-debug.apk`
+产物：`app/build/outputs/apk/debug/` 下的 `app-arm64-v8a-debug.apk`、`app-armeabi-v7a-debug.apk`、`app-x86_64-debug.apk` 与 `app-universal-debug.apk`。
 
 ## 安装
 
-最新 APK 见 [Releases](https://github.com/yvgui2004/media-filter-mobile/releases/latest)。Release 包用本机证书签名；模拟器（x86）安装时加 `--abi x86`。
+最新 APK 见 [Releases](https://github.com/yvgui2004/media-filter-mobile/releases/latest)。Release 按 ABI 提供 `arm64-v8a` / `armeabi-v7a` / `x86_64` 分包和 universal 包，真机一般装 `arm64-v8a`。Release 包用本机证书签名；模拟器（x86）安装 universal 包时加 `--abi x86`。
 
 真机（arm64）：
 
@@ -80,6 +80,7 @@ adb install -r --abi x86 app-release.apk
 | **阶段 E：云端打标（0.3.0）** | ✅ OpenAI 兼容 Chat Completions；纯本地/混合/全云端三种模式；Keystore（AES-256-GCM）加密 Key 与末四位掩码、测试连接；自定义标签（最多 10 个）；Room v7 批次与明细持久化；单 worker 逐项上传，暂停/继续/取消/重试、2s/8s 退避、重启恢复；只发缩略帧（长边 768px JPEG，视频 30%/70% 两帧），每批 ≤ 20 项且逐批确认；云端标签与本地标签合并进搜索和智能相册；完成通知；模拟器实测 401、429 重试、响应缺失、慢请求暂停/取消、进程被杀恢复，14 项单测通过 |
 | **0.3.1：确认页即时弹出 + 索引** | ✅ 「查看并确认」立即弹出确认页，候选读取期间显示骨架与「正在读取候选…」、按钮禁用，读取完成后填充缩略图；请求号防止过期结果回填；Room v8 为候选排序 `media_asset(date_added_ms, date_taken_ms, id)` 与 `cloud_batch_item(asset_id, state)` 补索引；HTTP 非 2xx 错误带上游 `error.message`；模拟器用真实 DeepSeek（`deepseek-flash`）跑通测试连接（1016 ms）与 20 项批次（19 成功 / 1 个无解码器视频失败，561.8 KB） |
 | **0.4.0：用量费用 / 供应商预设 / 抽帧兜底** | ✅ 解析 `usage` 汇总批次 tokens（↑输入 ↓输出）与每项请求耗时；可选填输入/输出单价（元/百万 tokens），批次显示参考费用，单价随批次快照；DeepSeek / 通义千问 / 智谱 GLM / OpenAI 预设与模型候选；兼容 `content` 为对象及 `input/output_tokens`；平台解不了的视频（FFV1）改用 FFmpegKit 兜底抽帧，临时帧读取后即删；连续失败 3 次的素材写入「处理失败」系统标签（kind=2 / source=4）并退出本机与云端候选，任务中心与图库识别横幅的失败清单支持点条目打开原图（查看器内左右滑动整个失败清单，返回后清单保持原样）、逐项重试、整批重试与系统删除确认；多选条重排为「批量处理 · 添加到相册 · 信息 · 删除 · 用其他应用打开 · 分享」，批量处理并入吸出岛（压缩/转封装 + 图片长边预设，原文件不动），「用其他应用打开」弹出系统自己的应用选择器（不直接交给默认应用），旧的批量弹层与打开方式面板随之下线；主页同步只在本次启动首次打开图库时自动执行，之后仅由主动下拉刷新触发（移除 MediaStore 自动同步观察者，新照片在下一次刷新时出现）；删除流程支持自绘确认：Android 12+ 可开启「管理照片和视频」特殊权限，首次点删除显示授权引导，授予后在吸出岛内用缩略图确认卡直接删除（仍走 `createDeleteRequest`，系统不再弹白色授权框），未授予时引导授权或回退系统删除；失败清单逐项删除补上应用内确认，避免授权后无确认直删；删除完成等轻提示改为应用内深色胶囊（玉色对勾 + 文案 + 可选「查看」），不再使用默认 Snackbar 样式；Room v10（迁移回填既有失败项）；23 项单测；模拟器 mock 实测 20 项批次 13,895 tokens、参考费用 ¥0.032、平均 30 ms/项；vivo V2405A 真机验证 FFV1 走 FFmpegKit 抽出 30%/70% 两帧（修复 SAF 句柄复用导致第二帧失败），迁移后回填 4 个失败素材 |
+| **0.5.0：离线 OCR / 图内文字搜索 / 云端并发** | ✅ 设备端 ML Kit 中文文字识别，模型随 APK 打包（无 Google Play 服务的设备可用），全库自动排队、2 路并行、暂停/继续/失败重试；识别文本存入 Room v11（`asset_text`），搜索框按子串匹配图内文字，信息面板显示全文并可复制，关键词→标签规则可回溯已识别素材、删除规则时回收对应标签；云端打标单批改为 4 路并发（20 项批次 38.4 s → 7.4 s），429 自动降级到 1 路，HTTP 连接复用不主动断开；已成功处理的素材（包括零标签结果）不再进入候选队列；关闭查看器不再把原图库滚回照片所在日期；离线 OCR 使 debug APK 增至 86 MB，发布改为按 ABI 拆分 + universal 包 |
 | MediaStore 索引 | ✅ 真机（15,065 图 / 447 视频，26 ms） |
 | 平台抽帧 | ✅ 真机（50/50 帧） |
 | EfficientDet-Lite0 检测 | ✅ 真机（28.7 ms/张，8 类映射已验证） |
@@ -94,7 +95,7 @@ adb install -r --abi x86 app-release.apk
 
 ## 技术栈
 
-Kotlin 2.0 · Jetpack Compose · Room 2.6 · Coil 2.7 · Media3 Transformer · MediaPipe Tasks · FFmpegKitNext（arm64）
+Kotlin 2.0 · Jetpack Compose · Room 2.6 · Coil 2.7 · Media3 Transformer · MediaPipe Tasks · ML Kit 文字识别（离线中文）· FFmpegKitNext（arm64）
 
 ## 隐私
 

@@ -17,8 +17,6 @@ import androidx.compose.material.icons.outlined.LibraryAdd
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,6 +26,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.HazeState
 
 /** Number of equal cells in the multi-select bar; the secondary island uses it as pivot. */
 internal const val SelectionBarSlots = 6
@@ -51,42 +50,61 @@ fun SelectionBar(
     onDelete: () -> Unit,
     onShare: () -> Unit,
     modifier: Modifier = Modifier,
+    hazeState: HazeState? = null,
+    tone: GlassTone = GlassTone.Light,
 ) {
-    Surface(
+    val style = animatedGlassStyle(tone)
+    GlassSurface(
+        hazeState = hazeState,
+        tone = tone,
+        shape = FloatingBarShape,
         modifier = modifier
             .width(FloatingBarWidth)
             .height(FloatingBarHeight)
             .semantics { contentDescription = "已选 $count 项" },
-        shape = FloatingBarShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 3.dp,
-        shadowElevation = 8.dp,
     ) {
         Row(
             modifier = Modifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BarAction(Icons.Outlined.Compress, "批量处理", onClick = onBatch)
-            BarAction(Icons.Outlined.LibraryAdd, "添加到相册", onClick = onAddToAlbum)
+            BarAction(
+                Icons.Outlined.Compress,
+                "批量处理",
+                onClick = onBatch,
+                tint = style.content,
+            )
+            BarAction(
+                Icons.Outlined.LibraryAdd,
+                "添加到相册",
+                onClick = onAddToAlbum,
+                tint = style.content,
+            )
             BarAction(
                 Icons.Outlined.Info,
                 "信息",
                 onClick = onInfo,
                 enabled = count == 1,
+                tint = style.content,
             )
             BarAction(
                 Icons.Outlined.DeleteOutline,
                 "删除",
                 onClick = onDelete,
-                tint = MaterialTheme.colorScheme.error,
+                tint = style.danger,
             )
             BarAction(
                 icon = Icons.AutoMirrored.Outlined.OpenInNew,
                 label = "用其他应用打开",
                 onClick = onOpenWith,
                 enabled = count == 1,
+                tint = style.content,
             )
-            BarAction(Icons.Outlined.Share, "分享", onClick = onShare)
+            BarAction(
+                Icons.Outlined.Share,
+                "分享",
+                onClick = onShare,
+                tint = style.content,
+            )
         }
     }
 }
@@ -97,7 +115,7 @@ private fun RowScope.BarAction(
     label: String,
     onClick: () -> Unit,
     enabled: Boolean = true,
-    tint: Color = MaterialTheme.colorScheme.onSurface,
+    tint: Color,
 ) {
     Box(
         modifier = Modifier

@@ -22,7 +22,8 @@ interface CloudDao {
 
     /**
      * 混合模式只取本地已完成且没有把握的图片；全云端模式取所有图片与视频。
-     * 已有云端标签的素材不再重复上传。
+     * 已有云端标签的素材不再重复上传；成功处理过但没有产出标签的素材（state=2）
+     * 也不再进入候选，否则模型答“无匹配词表标签”的素材会被排队无限重发。
      */
     @Query(
         """
@@ -32,6 +33,10 @@ interface CloudDao {
           AND NOT EXISTS (
             SELECT 1 FROM asset_tag c
             WHERE c.asset_id = a.id AND c.source = 2
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM cloud_batch_item cd
+            WHERE cd.asset_id = a.id AND cd.state = 2
           )
           AND NOT EXISTS (
             SELECT 1 FROM asset_tag pf
@@ -72,6 +77,10 @@ interface CloudDao {
           AND NOT EXISTS (
             SELECT 1 FROM asset_tag c
             WHERE c.asset_id = a.id AND c.source = 2
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM cloud_batch_item cd
+            WHERE cd.asset_id = a.id AND cd.state = 2
           )
           AND NOT EXISTS (
             SELECT 1 FROM asset_tag pf

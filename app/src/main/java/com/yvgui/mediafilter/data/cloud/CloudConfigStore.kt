@@ -63,6 +63,13 @@ class CloudConfigStore(context: Context) {
         refresh()
     }
 
+    /** Survives process death so a queue-all session can pick up where it left off. */
+    fun setQueueAll(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_QUEUE_ALL, enabled).apply()
+    }
+
+    fun isQueueAll(): Boolean = prefs.getBoolean(KEY_QUEUE_ALL, false)
+
     fun setPricing(inputPerMillion: Double, outputPerMillion: Double) {
         prefs.edit()
             .putString(KEY_PRICE_IN, inputPerMillion.coerceAtLeast(0.0).toString())
@@ -162,6 +169,7 @@ class CloudConfigStore(context: Context) {
         const val KEY_ENDPOINT = "endpoint"
         const val KEY_MODEL = "model"
         const val KEY_ONLY_WIFI = "only_wifi"
+        const val KEY_QUEUE_ALL = "queue_all"
         const val KEY_PRICE_IN = "price_in_per_m"
         const val KEY_PRICE_OUT = "price_out_per_m"
         const val KEY_CIPHER = "api_key_cipher"

@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
@@ -75,7 +76,9 @@ import com.yvgui.mediafilter.domain.cloud.CloudEndpoint
 import com.yvgui.mediafilter.domain.cloud.CloudMode
 import com.yvgui.mediafilter.domain.cloud.CloudPresets
 import com.yvgui.mediafilter.data.cloud.CloudConfirmResult
+import com.yvgui.mediafilter.ui.components.QueueAllDialog
 import com.yvgui.mediafilter.data.cloud.CloudTestResult
+import com.yvgui.mediafilter.ui.components.safeNavigationBarBottom
 import java.math.BigDecimal
 import java.util.Locale
 import kotlinx.coroutines.launch
@@ -105,6 +108,7 @@ fun CloudSettingsRoute(
     val manager = (context.applicationContext as MediaFilterApplication).cloudUploadManager
     val config by manager.config.collectAsStateWithLifecycle()
     val pending by manager.pendingCount.collectAsStateWithLifecycle()
+    val queue by manager.queue.collectAsStateWithLifecycle()
     val tags by manager.observeCustomTags().collectAsStateWithLifecycle(initialValue = emptyList())
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -119,6 +123,7 @@ fun CloudSettingsRoute(
     var showAddTag by remember { mutableStateOf(false) }
     var showKeyDialog by remember { mutableStateOf(false) }
     var showUpload by remember { mutableStateOf(false) }
+    var showQueueAll by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf<List<MediaAssetEntity>>(emptyList()) }
     var preparing by remember { mutableStateOf(false) }
     var uploadRequest by remember { mutableStateOf(0) }
@@ -188,12 +193,17 @@ fun CloudSettingsRoute(
             )
         },
     ) { padding ->
+        val bottomInset = safeNavigationBarBottom()
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .navigationBarsPadding(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
+                .padding(padding),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 4.dp,
+                bottom = 28.dp + bottomInset,
+            ),
         ) {
             item {
                 Text(
@@ -609,7 +619,7 @@ fun CloudSettingsRoute(
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "每批缩略帧都要你确认，不能关闭",
+                                text = "默认逐批确认；全部排队需单独确认",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -651,6 +661,7 @@ fun CloudSettingsRoute(
                             Text(
                                 text = when {
                                     !cloudEnabled -> "纯本地模式不会上传"
+                                    queue?.active == true -> "全部排队中 · 剩余 $pending 项"
                                     preparing -> "正在读取候选…"
                                     pending <= 0 -> "暂无可上传项"
                                     else -> "$pending 项 · 约 ${estimateText(pending)}"
@@ -661,6 +672,62 @@ fun CloudSettingsRoute(
                         }
                         Icon(
                             Icons.Outlined.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(
+                                enabled = cloudEnabled && (queue?.active == true || pending > 0),
+                            ) {
+                                if (queue?.active == true) {
+                                    manager.stopQueue()
+                                    note("当前批次完成后停止排队")
+                                } else {
+                                    showQueueAll = true
+                                }
+                            }
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Outlined.Bolt,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.size(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = if (queue?.active == true) "停止排队" else "全部排队",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = when {
+                                    !cloudEnabled -> "纯本地模式不会上传"
+                                    queue?.active == true ->
+                                        "连续处理中 · 剩余 $pending 项，当前批次完成后停止"
+                                    pending <= 0 -> "暂无可上传项"
+                                    queue?.message != null -> queue!!.message!!
+                                    else -> "一次确认，自动处理剩余 $pending 项"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Icon(
+                            imageVector = if (queue?.active == true) {
+                                Icons.Outlined.Close
+                            } else {
+                                Icons.Outlined.ChevronRight
+                            },
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -755,6 +822,23 @@ fun CloudSettingsRoute(
                             dismissUpload()
                             note("候选已变化，请重新打开确认")
                         }
+                    }
+                }
+            },
+        )
+    }
+    if (showQueueAll) {
+        QueueAllDialog(
+            pending = pending,
+            onDismiss = { showQueueAll = false },
+            onConfirm = {
+                showQueueAll = false
+                scope.launch {
+                    when (manager.startQueueAll()) {
+                        is CloudConfirmResult.Started -> note("已开始全部排队")
+                        CloudConfirmResult.NotConfigured -> note("请先完成云端配置")
+                        CloudConfirmResult.AlreadyActive -> note("已有上传任务在进行")
+                        CloudConfirmResult.Empty -> note("暂无可上传项")
                     }
                 }
             },

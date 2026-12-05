@@ -10,6 +10,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,8 +27,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -35,11 +39,14 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.Compress
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Thermostat
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -50,6 +57,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -82,8 +90,13 @@ import com.yvgui.mediafilter.MediaFilterApplication
 import com.yvgui.mediafilter.data.cloud.CloudBatchActivity
 import com.yvgui.mediafilter.data.cloud.CloudBatchEntity
 import com.yvgui.mediafilter.data.cloud.CloudConfirmResult
+import com.yvgui.mediafilter.data.cloud.CloudQueueState
 import com.yvgui.mediafilter.data.cloud.CloudUploadManager
 import com.yvgui.mediafilter.data.db.MediaAssetEntity
+import com.yvgui.mediafilter.data.ocr.OcrKeyword
+import com.yvgui.mediafilter.data.ocr.OcrManager
+import com.yvgui.mediafilter.data.ocr.OcrState
+import com.yvgui.mediafilter.data.ocr.OcrTagChoice
 import com.yvgui.mediafilter.data.process.ProcessingManager
 import com.yvgui.mediafilter.data.process.ProcessItemEntity
 import com.yvgui.mediafilter.data.process.ProcessTaskEntity
@@ -102,6 +115,8 @@ import com.yvgui.mediafilter.domain.process.ProcessKind
 import com.yvgui.mediafilter.domain.process.ProcessPreset
 import com.yvgui.mediafilter.domain.process.ProcessState
 import com.yvgui.mediafilter.ui.components.FloatingBarContentPadding
+import com.yvgui.mediafilter.ui.components.QueueAllDialog
+import com.yvgui.mediafilter.ui.components.safeNavigationBarBottom
 import com.yvgui.mediafilter.ui.settings.UploadConfirmSheet
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -152,6 +167,7 @@ fun TaskCenterRoute(
     val app = context.applicationContext as MediaFilterApplication
     val manager = app.processingManager
     val tagging = app.taggingManager
+    val ocr = app.ocrManager
     val cloud = app.cloudUploadManager
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -159,13 +175,19 @@ fun TaskCenterRoute(
     val tasks by manager.tasks.collectAsStateWithLifecycle(initialValue = emptyList())
     val activity by manager.activity.collectAsStateWithLifecycle()
     val taggingState by tagging.state.collectAsStateWithLifecycle()
+    val ocrState by ocr.state.collectAsStateWithLifecycle()
+    val ocrKeywords by ocr.keywords.collectAsStateWithLifecycle(initialValue = emptyList())
+    val ocrTags by ocr.availableTags.collectAsStateWithLifecycle(initialValue = emptyList())
     val cloudConfig by cloud.config.collectAsStateWithLifecycle()
     val cloudPending by cloud.pendingCount.collectAsStateWithLifecycle()
     val cloudBatches by cloud.batches.collectAsStateWithLifecycle(initialValue = emptyList())
     val cloudActivity by cloud.activity.collectAsStateWithLifecycle()
+    val cloudQueue by cloud.queue.collectAsStateWithLifecycle()
 
     var filter by remember { mutableStateOf(TaskFilter.ALL) }
     var showUploadSheet by remember { mutableStateOf(false) }
+    var showQueueAllDialog by remember { mutableStateOf(false) }
+    var showOcrKeywords by remember { mutableStateOf(false) }
     var previewAssets by remember { mutableStateOf<List<MediaAssetEntity>>(emptyList()) }
     var loadingCandidates by remember { mutableStateOf(false) }
     var candidateRequest by remember { mutableStateOf(0) }
@@ -191,6 +213,7 @@ fun TaskCenterRoute(
             taggingState.running)
     val activeCount = activeTasks.size +
         (if (taggingVisible && taggingState.running) 1 else 0) +
+        (if (ocrState.running) 1 else 0) +
         (if (cloudActive != null) 1 else 0)
 
     fun note(message: String) {
@@ -256,13 +279,16 @@ fun TaskCenterRoute(
             )
         },
     ) { padding ->
+        val bottomInset = safeNavigationBarBottom()
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
                 top = 2.dp,
-                bottom = FloatingBarContentPadding + 20.dp,
+                bottom = FloatingBarContentPadding + 20.dp + bottomInset,
             ),
         ) {
             item {
@@ -277,7 +303,7 @@ fun TaskCenterRoute(
                 SummaryRow(
                     active = activeCount,
                     todayDone = todayDone,
-                    failed = failedCount + taggingState.failed,
+                    failed = failedCount + taggingState.failed + ocrState.failed,
                 )
             }
             item {
@@ -306,6 +332,21 @@ fun TaskCenterRoute(
                             },
                             onResume = { tagging.start(force = true) },
                             onShowFailures = onShowLocalFailures,
+                        )
+                    }
+                }
+                if (ocrState.total > 0) {
+                    item {
+                        OcrCard(
+                            state = ocrState,
+                            keywordCount = ocrKeywords.size,
+                            onPause = {
+                                ocr.pause()
+                                note("已暂停文字识别，已识别结果保留")
+                            },
+                            onResume = { ocr.start(force = true) },
+                            onRetryFailed = { ocr.retryFailed() },
+                            onOpenKeywords = { showOcrKeywords = true },
                         )
                     }
                 }
@@ -345,8 +386,14 @@ fun TaskCenterRoute(
                         pending = cloudPending,
                         active = cloudActive,
                         activity = cloudActivity,
+                        queue = cloudQueue,
                         onOpenSettings = onOpenSettings,
                         onConfirm = { openCloudUpload() },
+                        onQueueAll = { showQueueAllDialog = true },
+                        onStopQueue = {
+                            cloud.stopQueue()
+                            note("当前批次完成后停止排队")
+                        },
                         onPause = { cloudActive?.let { cloud.pause(it.id) } },
                         onResume = { cloudActive?.let { cloud.resume(it.id) } },
                         onCancel = {
@@ -450,6 +497,31 @@ fun TaskCenterRoute(
                     }
                 }
             },
+        )
+    }
+    if (showQueueAllDialog) {
+        QueueAllDialog(
+            pending = cloudPending,
+            onDismiss = { showQueueAllDialog = false },
+            onConfirm = {
+                showQueueAllDialog = false
+                scope.launch {
+                    when (cloud.startQueueAll()) {
+                        is CloudConfirmResult.Started -> note("已开始全部排队")
+                        CloudConfirmResult.NotConfigured -> note("请先完成云端配置")
+                        CloudConfirmResult.AlreadyActive -> note("已有上传任务在进行")
+                        CloudConfirmResult.Empty -> note("暂无可上传项")
+                    }
+                }
+            },
+        )
+    }
+    if (showOcrKeywords) {
+        OcrKeywordsDialog(
+            manager = ocr,
+            keywords = ocrKeywords,
+            tags = ocrTags,
+            onDismiss = { showOcrKeywords = false },
         )
     }
     resultTaskId?.let { taskId ->
@@ -764,6 +836,207 @@ private fun RecognitionCard(
 }
 
 @Composable
+private fun OcrCard(
+    state: OcrState,
+    keywordCount: Int,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onRetryFailed: () -> Unit,
+    onOpenKeywords: () -> Unit,
+) {
+    val running = state.running
+    val fraction = state.progress
+    val pill = when {
+        running -> "识别中"
+        state.pending > 0 -> "已暂停"
+        else -> "已完成"
+    }
+    TaskCard {
+        TaskHeader(
+            icon = Icons.Outlined.TextFields,
+            title = "文字识别",
+            subtitle = "${state.done} / ${state.total} 项 · 离线中文 OCR · 2 路并行",
+            pill = pill,
+            pillColor = if (running) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.secondary
+            },
+            pillContainer = if (running) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.secondaryContainer
+            },
+        )
+        TaskProgress(
+            progress = fraction,
+            percent = "${(fraction * 100).toInt()}%",
+            eta = if (state.pending > 0) "剩余 ${state.pending} 项" else "已完成",
+        )
+        TaskFootNote(
+            text = buildString {
+                append("图内文字可搜索")
+                if (keywordCount > 0) append(" · ${keywordCount} 条关键词规则")
+                if (state.failed > 0) append(" · ${state.failed} 项失败")
+                state.lastError?.let { append(" · ").append(it) }
+            },
+            icon = Icons.Outlined.TextFields,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            TextButton(onClick = onOpenKeywords) {
+                Text(if (keywordCount > 0) "文字标签 $keywordCount" else "文字标签")
+            }
+            if (state.failed > 0) {
+                TextButton(onClick = onRetryFailed) {
+                    Text("重试失败 ${state.failed}")
+                }
+            }
+            if (running) {
+                TextButton(onClick = onPause) {
+                    Icon(Icons.Outlined.Pause, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text("暂停")
+                }
+            } else if (state.pending > 0) {
+                TextButton(onClick = onResume) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text("继续")
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OcrKeywordsDialog(
+    manager: OcrManager,
+    keywords: List<OcrKeyword>,
+    tags: List<OcrTagChoice>,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var keyword by remember { mutableStateOf("") }
+    var tagId by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("文字标签") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text(
+                    text = "图片里的文字命中关键词时，自动添加对应标签。删除规则只影响后续识别。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (keywords.isEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "还没有规则",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                keywords.forEach { rule ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(rule.keyword, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                text = "→ ${rule.tagLabel}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        IconButton(
+                            onClick = { manager.deleteKeyword(rule.id) },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                Icons.Outlined.DeleteOutline,
+                                contentDescription = "删除规则",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = keyword,
+                    onValueChange = {
+                        keyword = it
+                        error = null
+                    },
+                    label = { Text("关键词") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "命中后添加的标签",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    tags.forEach { tag ->
+                        FilterChip(
+                            selected = tagId == tag.id,
+                            onClick = { tagId = tag.id },
+                            label = { Text(tag.label) },
+                        )
+                    }
+                }
+                error?.let {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val selected = tagId
+                    if (selected == null) {
+                        error = "请选择标签"
+                        return@TextButton
+                    }
+                    scope.launch {
+                        val message = manager.addKeyword(keyword, selected)
+                        if (message == null) {
+                            keyword = ""
+                            error = null
+                        } else {
+                            error = message
+                        }
+                    }
+                },
+            ) { Text("添加") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("完成") }
+        },
+    )
+}
+
+@Composable
 private fun ProcessingCard(
     task: ProcessTaskEntity,
     activity: ProcessActivity,
@@ -936,12 +1209,16 @@ private fun CloudSectionCard(
     pending: Int,
     active: CloudBatchEntity?,
     activity: CloudBatchActivity?,
+    queue: CloudQueueState?,
     onOpenSettings: () -> Unit,
     onConfirm: () -> Unit,
+    onQueueAll: () -> Unit,
+    onStopQueue: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
     onCancel: () -> Unit,
 ) {
+    val queueing = queue?.active == true
     if (active != null) {
         val running = active.status == CloudBatchStatus.RUNNING
         val paused = active.status == CloudBatchStatus.PAUSED
@@ -957,9 +1234,11 @@ private fun CloudSectionCard(
                 title = "云端识别",
                 subtitle = when {
                     running ->
-                        "$processed / ${active.itemCount} 项 · 发送 ${formatSize(active.bytesSent)}"
+                        (if (queueing) "全部排队 · " else "") +
+                            "$processed / ${active.itemCount} 项 · 发送 ${formatSize(active.bytesSent)}"
                     paused ->
-                        "成功 ${active.uploadedItems} 项 · ${active.lastError ?: "已暂停"}"
+                        (if (queueing) "排队已暂停 · " else "") +
+                            "成功 ${active.uploadedItems} 项 · ${active.lastError ?: "已暂停"}"
                     else -> "${active.itemCount} 项等待开始"
                 },
                 pill = when {
@@ -990,6 +1269,7 @@ private fun CloudSectionCard(
             }
             TaskFootNote(
                 text = when {
+                    queueing && running -> "全部排队中 · 本批完成后自动开始下一批"
                     paused && active.lastError != null -> active.lastError
                     running -> "只上传缩略帧；原图、位置与文件名留在本机"
                     else -> "确认后才会开始上传"
@@ -999,6 +1279,9 @@ private fun CloudSectionCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
             ) {
+                if (queueing) {
+                    TextButton(onClick = onStopQueue) { Text("停止排队") }
+                }
                 if (running) {
                     TextButton(onClick = onPause) {
                         Icon(
@@ -1063,8 +1346,12 @@ private fun CloudSectionCard(
             TaskHeader(
                 icon = Icons.Outlined.CloudQueue,
                 title = "云端识别",
-                subtitle = "$pending 项待确认 · 本批最多 20 项",
-                pill = "待确认",
+                subtitle = if (queueing) {
+                    "全部排队中 · 剩余 $pending 项"
+                } else {
+                    "$pending 项待确认 · 每批 20 项"
+                },
+                pill = if (queueing) "排队中" else "待确认",
                 pillColor = MaterialTheme.colorScheme.secondary,
                 pillContainer = MaterialTheme.colorScheme.secondaryContainer,
             )
@@ -1075,14 +1362,21 @@ private fun CloudSectionCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(onClick = onOpenSettings) { Text("云端设置") }
-                FilledTonalButton(onClick = onConfirm) {
-                    Text("查看并确认")
-                    Spacer(Modifier.size(4.dp))
-                    Icon(
-                        Icons.Outlined.ChevronRight,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (queueing) {
+                        TextButton(onClick = onStopQueue) { Text("停止排队") }
+                    } else {
+                        TextButton(onClick = onQueueAll) { Text("全部排队") }
+                        FilledTonalButton(onClick = onConfirm) {
+                            Text("查看并确认")
+                            Spacer(Modifier.size(4.dp))
+                            Icon(
+                                Icons.Outlined.ChevronRight,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
                 }
             }
         }

@@ -11,11 +11,12 @@ import org.junit.Test
 class SearchSqlTest {
 
     @Test
-    fun textSearchBindsSixEscapedArguments() {
+    fun textSearchBindsSevenEscapedArguments() {
         val query = SearchSql.whereClause(SearchFilter(query = "50%_猫"))
-        assertEquals(6, query.second.size)
+        assertEquals(7, query.second.size)
         assertTrue(query.second.all { it == "%50\\%\\_猫%" })
         assertTrue(query.first.contains("ESCAPE '\\'"))
+        assertTrue(query.first.contains("FROM asset_text ot"))
     }
 
     @Test

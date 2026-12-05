@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -37,11 +38,11 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,7 +55,9 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -71,10 +74,13 @@ import com.yvgui.mediafilter.domain.process.PreflightReport
 import com.yvgui.mediafilter.domain.process.ProcessKind
 import com.yvgui.mediafilter.domain.process.ProcessPreset
 import com.yvgui.mediafilter.domain.tag.TagSource
+import dev.chrisbanes.haze.HazeState
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 /** The four selection-bar actions that open a secondary island. Share stays a system intent. */
@@ -111,6 +117,7 @@ fun SelectionIslandOverlay(
     panel: SelectionPanelState?,
     albums: List<ManualAlbumCard>,
     processingManager: ProcessingManager,
+    ocrManager: com.yvgui.mediafilter.data.ocr.OcrManager? = null,
     manageAvailable: Boolean,
     canManageMedia: Boolean,
     onDismissPanel: () -> Unit,
@@ -121,6 +128,9 @@ fun SelectionIslandOverlay(
     onDeleteDirect: (List<MediaAsset>) -> Unit,
     onDeleteViaSystem: (List<MediaAsset>) -> Unit,
     modifier: Modifier = Modifier,
+    hazeState: HazeState? = null,
+    tone: GlassTone = GlassTone.Light,
+    belowTopActions: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     val progress = remember { Animatable(0f) }
@@ -168,10 +178,14 @@ fun SelectionIslandOverlay(
     }
 
     val current = shown ?: return
-    val origin = TransformOrigin(
-        pivotFractionX = (current.sourceIndex + 0.5f) / SelectionBarSlots,
-        pivotFractionY = 1f,
-    )
+    val origin = if (belowTopActions) {
+        TransformOrigin(pivotFractionX = 0.9f, pivotFractionY = 0f)
+    } else {
+        TransformOrigin(
+            pivotFractionX = (current.sourceIndex + 0.5f) / SelectionBarSlots,
+            pivotFractionY = 1f,
+        )
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         Box(
@@ -181,13 +195,25 @@ fun SelectionIslandOverlay(
                 .background(MaterialTheme.colorScheme.scrim)
                 .pointerInput(Unit) { detectTapGestures { close(null) } },
         )
-        Surface(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = 88.dp)
-                .width(FloatingBarWidth)
-                .graphicsLayer {
+        GlassSurface(
+            hazeState = hazeState,
+            tone = tone,
+            sheet = true,
+            modifier = (
+                if (belowTopActions) {
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(top = 56.dp, end = 12.dp)
+                        .width(FloatingBarWidth)
+                } else {
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 88.dp)
+                        .width(FloatingBarWidth)
+                }
+                ).graphicsLayer {
                     val p = progress.value
                     transformOrigin = origin
                     scaleX = 0.12f + 0.88f * p
@@ -195,38 +221,41 @@ fun SelectionIslandOverlay(
                     // Fade behind the scale so the island does not flash on top of the
                     // selection bar while it is still small.
                     alpha = fadeOf(p)
-                    translationY = (1f - p) * 56.dp.toPx()
+                    translationY = (1f - p) * if (belowTopActions) {
+                        -56.dp.toPx()
+                    } else {
+                        56.dp.toPx()
+                    }
                 },
             shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 3.dp,
-            shadowElevation = 8.dp,
         ) {
-            when (current.type) {
-                SelectionPanelType.COMPRESS -> CompressPanel(
-                    assets = current.assets,
-                    manager = processingManager,
-                    onCancel = { close(null) },
-                    onEnqueued = { taskId, accepted, rejected ->
-                        close { onEnqueued(taskId, accepted, rejected) }
-                    },
-                )
-                SelectionPanelType.ALBUM -> AlbumPanel(
-                    count = current.count,
-                    albums = albums,
-                    onPick = { id -> close { onPickAlbum(id) } },
-                    onCreate = { close { onCreateAlbum() } },
-                )
-                SelectionPanelType.INFO -> InfoPanel(asset = current.asset)
-                SelectionPanelType.DELETE -> DeletePanel(
-                    assets = current.assets,
-                    manageAvailable = manageAvailable,
-                    canManageMedia = canManageMedia,
-                    onCancel = { close(null) },
-                    onRequestManage = onRequestManageMedia,
-                    onDeleteDirect = { close { onDeleteDirect(current.assets) } },
-                    onDeleteViaSystem = { close { onDeleteViaSystem(current.assets) } },
-                )
+            GlassTheme(tone) {
+                when (current.type) {
+                    SelectionPanelType.COMPRESS -> CompressPanel(
+                        assets = current.assets,
+                        manager = processingManager,
+                        onCancel = { close(null) },
+                        onEnqueued = { taskId, accepted, rejected ->
+                            close { onEnqueued(taskId, accepted, rejected) }
+                        },
+                    )
+                    SelectionPanelType.ALBUM -> AlbumPanel(
+                        count = current.count,
+                        albums = albums,
+                        onPick = { id -> close { onPickAlbum(id) } },
+                        onCreate = { close { onCreateAlbum() } },
+                    )
+                    SelectionPanelType.INFO -> InfoPanel(asset = current.asset, ocr = ocrManager)
+                    SelectionPanelType.DELETE -> DeletePanel(
+                        assets = current.assets,
+                        manageAvailable = manageAvailable,
+                        canManageMedia = canManageMedia,
+                        onCancel = { close(null) },
+                        onRequestManage = onRequestManageMedia,
+                        onDeleteDirect = { close { onDeleteDirect(current.assets) } },
+                        onDeleteViaSystem = { close { onDeleteViaSystem(current.assets) } },
+                    )
+                }
             }
         }
     }
@@ -523,7 +552,7 @@ private fun PanelRow(
 }
 
 @Composable
-private fun InfoPanel(asset: MediaAsset?) {
+private fun InfoPanel(asset: MediaAsset?, ocr: com.yvgui.mediafilter.data.ocr.OcrManager? = null) {
     if (asset == null) return
     val context = LocalContext.current
     val repository = remember { MediaActionsRepository(context) }
@@ -531,6 +560,11 @@ private fun InfoPanel(asset: MediaAsset?) {
     LaunchedEffect(asset.id) {
         info = runCatching { repository.info(asset.id) }.getOrNull()
     }
+    val clipboard = LocalClipboardManager.current
+    val ocrFlow: Flow<com.yvgui.mediafilter.data.ocr.AssetTextEntity?> = remember(asset.id, ocr) {
+        ocr?.observeText(asset.id) ?: flowOf(null)
+    }
+    val ocrRow by ocrFlow.collectAsState(initial = null)
     Column(
         modifier = Modifier
             .heightIn(max = 360.dp)
@@ -580,11 +614,13 @@ private fun InfoPanel(asset: MediaAsset?) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 tags.take(3).forEach { tag ->
-                    val text = if (tag.source == TagSource.SYSTEM) {
-                        tag.labelZh
-                    } else {
-                        val source = if (tag.source == TagSource.CLOUD) " · 云端" else ""
-                        "${tag.labelZh} · ${(tag.confidence * 100).toInt()}%$source"
+                    val text = when (tag.source) {
+                        TagSource.SYSTEM -> tag.labelZh
+                        TagSource.OCR -> "${tag.labelZh} · 文字"
+                        else -> {
+                            val source = if (tag.source == TagSource.CLOUD) " · 云端" else ""
+                            "${tag.labelZh} · ${(tag.confidence * 100).toInt()}%$source"
+                        }
                     }
                     Text(
                         text = text,
@@ -594,8 +630,36 @@ private fun InfoPanel(asset: MediaAsset?) {
                 }
             }
         }
+        val recognized = ocrRow
+        if (recognized != null && recognized.text.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "图内文字",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = { clipboard.setText(AnnotatedString(recognized.text)) },
+                ) { Text("复制") }
+            }
+            Text(
+                text = if (recognized.charCount > INFO_TEXT_PREVIEW_CHARS) {
+                    recognized.text.take(INFO_TEXT_PREVIEW_CHARS) + "…"
+                } else {
+                    recognized.text
+                },
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
     }
 }
+
+private const val INFO_TEXT_PREVIEW_CHARS = 600
 
 @Composable
 private fun InfoLine(label: String, value: String) {

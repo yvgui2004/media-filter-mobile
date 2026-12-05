@@ -24,6 +24,7 @@ import com.yvgui.mediafilter.data.db.MediaAssetEntity
 import com.yvgui.mediafilter.data.db.SystemTags
 import com.yvgui.mediafilter.data.db.TagEntity
 import com.yvgui.mediafilter.domain.cloud.CLOUD_BATCH_HARD_CAP
+import com.yvgui.mediafilter.domain.cloud.CLOUD_BATCH_MAX
 import com.yvgui.mediafilter.domain.cloud.CLOUD_MIXED_CONFIDENCE_THRESHOLD
 import com.yvgui.mediafilter.domain.cloud.CloudBatchStatus
 import com.yvgui.mediafilter.domain.cloud.CloudConfigException
@@ -42,17 +43,24 @@ import com.yvgui.mediafilter.domain.tag.TagSource
 import java.io.File
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -69,6 +77,20 @@ data class CloudBatchActivity(
     val currentName: String? = null,
 )
 
+/**
+ * "Queue all" session: after one confirmation the worker keeps creating batches from
+ * the candidate queue until it is empty, the user stops it, or the configuration breaks.
+ * Only the active flag is persisted; counters describe the current app run.
+ */
+data class CloudQueueState(
+    val active: Boolean,
+    val doneItems: Int = 0,
+    val failedItems: Int = 0,
+    val batches: Int = 0,
+    val bytesSent: Long = 0,
+    val message: String? = null,
+)
+
 sealed interface CloudConfirmResult {
     data class Started(val batchId: Long) : CloudConfirmResult
     data object NotConfigured : CloudConfirmResult
@@ -83,8 +105,9 @@ sealed interface CloudTestResult {
 
 /**
  * App-scoped cloud tagging coordinator. Candidate counts come from SQL; nothing is
- * uploaded until a batch is confirmed. One worker uploads one thumbnail request at a
- * time, persists every item transition to Room, and resumes only after the user asks.
+ * uploaded until a batch is confirmed. One worker runs a batch as waves of up to four
+ * parallel thumbnail requests, persists every item transition to Room, and resumes
+ * only after the user asks.
  */
 class CloudUploadManager(context: Context) {
 
@@ -105,6 +128,9 @@ class CloudUploadManager(context: Context) {
 
     private val _activity = MutableStateFlow<CloudBatchActivity?>(null)
     val activity: StateFlow<CloudBatchActivity?> = _activity.asStateFlow()
+
+    private val _queue = MutableStateFlow<CloudQueueState?>(null)
+    val queue: StateFlow<CloudQueueState?> = _queue.asStateFlow()
 
     /** Live candidate count; local mode is always zero. */
     val pendingCount: StateFlow<Int> = combine(
@@ -146,6 +172,14 @@ class CloudUploadManager(context: Context) {
             dao.resetRunningItems(System.currentTimeMillis())
             dao.resetRunningBatches()
             cleanupLegacyCache()
+            if (configStore.isQueueAll()) {
+                val cfg = configStore.state.value
+                if (cfg.mode != CloudMode.LOCAL && configProblem(cfg) == null) {
+                    _queue.value = CloudQueueState(active = true)
+                } else {
+                    configStore.setQueueAll(false)
+                }
+            }
             startWorker()
         }
     }
@@ -240,12 +274,62 @@ class CloudUploadManager(context: Context) {
         val ids = assetIds.distinct().take(CLOUD_BATCH_HARD_CAP)
         val assets = mediaDao.getByIds(ids)
             .filter { it.deletedAtMs == null }
-        if (assets.isEmpty()) return CloudConfirmResult.Empty
+        val batchId = createBatch(assets, cfg) ?: return CloudConfirmResult.Empty
+        startWorker()
+        return CloudConfirmResult.Started(batchId)
+    }
+
+    /**
+     * Starts the continuous queue: one explicit confirmation, then the worker keeps
+     * taking 20-item batches from the candidate queue until nothing is left.
+     */
+    suspend fun startQueueAll(): CloudConfirmResult {
+        val cfg = configStore.state.value
+        if (cfg.mode == CloudMode.LOCAL) return CloudConfirmResult.NotConfigured
+        if (configProblem(cfg) != null) return CloudConfirmResult.NotConfigured
+        if (dao.activeBatch() != null) return CloudConfirmResult.AlreadyActive
+        if (_queue.value?.active == true) return CloudConfirmResult.AlreadyActive
+        val allMode = if (cfg.mode == CloudMode.CLOUD) 1 else 0
+        val remaining = dao.observeCandidateCount(allMode, CLOUD_MIXED_CONFIDENCE_THRESHOLD).first()
+        if (remaining <= 0) return CloudConfirmResult.Empty
+        val ids = dao.candidates(
+            allMode = allMode,
+            threshold = CLOUD_MIXED_CONFIDENCE_THRESHOLD,
+            limit = CLOUD_BATCH_MAX,
+        ).map { it.id }
+        configStore.setQueueAll(true)
+        _queue.value = CloudQueueState(active = true)
+        val result = confirmUpload(ids)
+        if (result !is CloudConfirmResult.Started) {
+            stopQueueInternal(if (result is CloudConfirmResult.Empty) "暂无可上传项" else null)
+        }
+        return result
+    }
+
+    /** Stops chaining after the current batch; the batch itself keeps running. */
+    fun stopQueue() {
+        if (_queue.value?.active != true) return
+        stopQueueInternal("已停止排队，当前批次完成后结束")
+    }
+
+    private fun stopQueueInternal(message: String?) {
+        configStore.setQueueAll(false)
+        _queue.update { it?.copy(active = false, message = message) }
+    }
+
+    private fun queueActive(): Boolean =
+        _queue.value?.active == true && configStore.isQueueAll()
+
+    private suspend fun createBatch(
+        assets: List<MediaAssetEntity>,
+        cfg: CloudConfig,
+    ): Long? {
+        if (assets.isEmpty()) return null
         val alreadyTagged = dao.cloudTaggedAssetIds(assets.map { it.id }).toSet()
         val targets = assets.filter { it.id !in alreadyTagged }
-        if (targets.isEmpty()) return CloudConfirmResult.Empty
+        if (targets.isEmpty()) return null
         val now = System.currentTimeMillis()
-        val batchId = db.withTransaction {
+        return db.withTransaction {
             val id = dao.insertBatch(
                 CloudBatchEntity(
                     mode = cfg.mode.value,
@@ -270,8 +354,31 @@ class CloudUploadManager(context: Context) {
             )
             id
         }
-        startWorker()
-        return CloudConfirmResult.Started(batchId)
+    }
+
+    /** Creates the next queue batch; returns false when the queue is finished or broken. */
+    private suspend fun enqueueNextQueueBatch(): Boolean {
+        val cfg = configStore.state.value
+        if (cfg.mode == CloudMode.LOCAL) {
+            stopQueueInternal("已切换为纯本地，排队结束")
+            return false
+        }
+        val problem = configProblem(cfg)
+        if (problem != null) {
+            stopQueueInternal("排队已停止：$problem")
+            return false
+        }
+        val allMode = if (cfg.mode == CloudMode.CLOUD) 1 else 0
+        val assets = dao.candidates(
+            allMode = allMode,
+            threshold = CLOUD_MIXED_CONFIDENCE_THRESHOLD,
+            limit = CLOUD_BATCH_MAX,
+        )
+        if (createBatch(assets, cfg) == null) {
+            stopQueueInternal("全部处理完成")
+            return false
+        }
+        return true
     }
 
     fun pause(batchId: Long) {
@@ -303,6 +410,9 @@ class CloudUploadManager(context: Context) {
     fun cancel(batchId: Long) {
         cancelRequestedFor = batchId
         client.abort()
+        // Cancelling the running batch also ends a queue-all session; otherwise the
+        // worker would simply start the next batch and look unresponsive.
+        if (_queue.value?.active == true) stopQueueInternal("已取消排队")
         val job = workJob
         if (job == null || !job.isActive) {
             scope.launch { finalizeCanceled(batchId) }
@@ -371,18 +481,65 @@ class CloudUploadManager(context: Context) {
     }
 
     private suspend fun runWorker() {
-        val batch = dao.runnableBatch() ?: return
+        try {
+            while (true) {
+                val batch = dao.runnableBatch()
+                if (batch == null) {
+                    if (!queueActive()) break
+                    // A paused batch (manual pause, Wi-Fi wait) keeps the session idle
+                    // until resume or the network callback; do not skip past it.
+                    if (dao.activeBatch() != null) break
+                    if (!enqueueNextQueueBatch()) break
+                    continue
+                }
+                runBatch(batch)
+                if (!queueActive()) break
+                val latest = dao.getBatch(batch.id)
+                if (latest == null) {
+                    stopQueueInternal("排队已停止：批次丢失")
+                    break
+                }
+                _queue.update {
+                    it?.copy(
+                        doneItems = it.doneItems + latest.uploadedItems,
+                        failedItems = it.failedItems + latest.failedItems,
+                        batches = it.batches + 1,
+                        bytesSent = it.bytesSent + latest.bytesSent,
+                    )
+                }
+                when (latest.status) {
+                    CloudBatchStatus.DONE -> Unit
+                    // Paused waits for a manual resume or the network callback; the queue
+                    // session stays on so resume() continues the chain.
+                    CloudBatchStatus.PAUSED -> break
+                    CloudBatchStatus.CANCELED -> {
+                        stopQueueInternal("已取消排队")
+                        break
+                    }
+                    CloudBatchStatus.FAILED -> {
+                        stopQueueInternal("排队已停止：${latest.lastError ?: "批次失败"}")
+                        break
+                    }
+                    else -> break
+                }
+            }
+        } finally {
+            _activity.value = null
+        }
+    }
+
+    private suspend fun runBatch(batch: CloudBatchEntity) {
         val batchId = batch.id
-        var bytesSent = batch.bytesSent
+        val bytesSent = AtomicLong(batch.bytesSent)
         try {
             val config = configStore.state.value
             configProblem(config)?.let { problem ->
-                failBatch(batchId, problem, bytesSent)
+                failBatch(batchId, problem, bytesSent.get())
                 return
             }
             val key = configStore.readApiKey()
             if (key.isNullOrBlank()) {
-                failBatch(batchId, "API Key 不可用，请重新设置", bytesSent)
+                failBatch(batchId, "API Key 不可用，请重新设置", bytesSent.get())
                 return
             }
             if (!hasNetwork()) {
@@ -400,9 +557,15 @@ class CloudUploadManager(context: Context) {
                 total = batch.itemCount,
                 done = initial.done,
                 failed = initial.failed,
-                bytesSent = bytesSent,
+                bytesSent = bytesSent.get(),
             )
             val vocabulary = buildVocabulary()
+            // Requests run in parallel; a 429 shrinks the window for the rest of the
+            // batch instead of failing items. Reset per batch so a throttled run does
+            // not stay slow forever.
+            val parallel = AtomicInteger(MAX_PARALLEL)
+            val fatal = AtomicReference<String?>(null)
+            val progressMutex = Mutex()
 
             while (true) {
                 if (cancelRequestedFor == batchId) {
@@ -416,7 +579,7 @@ class CloudUploadManager(context: Context) {
                 val cfg = configStore.state.value
                 val apiKey = configStore.readApiKey()
                 if (configProblem(cfg) != null || apiKey.isNullOrBlank()) {
-                    failBatch(batchId, "云端配置不完整，请检查设置", bytesSent)
+                    failBatch(batchId, "云端配置不完整，请检查设置", bytesSent.get())
                     return
                 }
                 if (!hasNetwork()) {
@@ -427,154 +590,52 @@ class CloudUploadManager(context: Context) {
                     pauseFor(batchId, WAIT_WIFI)
                     return
                 }
-                val item = dao.nextQueuedItem(batchId) ?: break
-                val startedAt = System.currentTimeMillis()
-                dao.markItemRunning(batchId, item.assetId, startedAt)
-                val asset = mediaDao.getById(item.assetId)
-                if (asset == null || asset.deletedAtMs != null) {
-                    dao.markItemFailed(
-                        batchId,
-                        item.assetId,
-                        "文件已删除",
-                        0L,
-                        System.currentTimeMillis(),
-                    )
-                    publishProgress(batchId, bytesSent)
-                    continue
+                val items = claimWave(batchId, parallel.get())
+                if (items.isEmpty()) break
+                coroutineScope {
+                    items.map { item ->
+                        async(Dispatchers.Default) {
+                            try {
+                                processItem(
+                                    batchId = batchId,
+                                    item = item,
+                                    cfg = cfg,
+                                    apiKey = apiKey,
+                                    vocabulary = vocabulary,
+                                    bytesSent = bytesSent,
+                                    fatal = fatal,
+                                    parallel = parallel,
+                                    progressMutex = progressMutex,
+                                )
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Log.e(TAG, "Cloud item failed: ${item.assetId}", e)
+                                runCatching {
+                                    dao.markItemFailed(
+                                        batchId,
+                                        item.assetId,
+                                        "处理异常：${e.message ?: e::class.simpleName}",
+                                        0L,
+                                        System.currentTimeMillis(),
+                                    )
+                                }
+                            }
+                        }
+                    }.awaitAll()
                 }
-                _activity.update { it?.copy(currentName = asset.displayName) }
+                // Every child has returned, so nothing is really running any more.
+                // Requeue leftovers from pause/cancel/network exits; otherwise a wave
+                // that stopped early would strand them in RUNNING.
+                dao.requeueRunningItems(batchId, System.currentTimeMillis())
                 if (cancelRequestedFor == batchId) {
                     finalizeCanceled(batchId)
                     return
                 }
-                if (pauseRequestedFor == batchId) {
-                    pauseFor(batchId, null)
+                fatal.get()?.let { message ->
+                    failBatch(batchId, message, bytesSent.get())
                     return
                 }
-                val frames = try {
-                    withContext(Dispatchers.IO) { thumbnailer.frames(asset) }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.w(TAG, "Thumbnail failed for asset ${asset.id}", e)
-                    db.withTransaction {
-                        dao.markItemFailed(
-                            batchId,
-                            item.assetId,
-                            "无法读取缩略帧",
-                            0L,
-                            System.currentTimeMillis(),
-                        )
-                        // Decoding failed permanently for this media: keep it out of future
-                        // batches and surface it in the failure list until manually retried.
-                        markProcessFailed(asset.id)
-                    }
-                    publishProgress(batchId, bytesSent)
-                    continue
-                }
-                val frameBytes = frames.sumOf { it.size.toLong() }
-                var attempts = item.attempts
-                var result: CloudTagResult? = null
-                var failure: String? = null
-                var fatal = false
-                var lastDurationMs = 0L
-
-                while (attempts < CloudRetry.MAX_ATTEMPTS) {
-                    if (cancelRequestedFor == batchId) {
-                        finalizeCanceled(batchId)
-                        return
-                    }
-                    attempts += 1
-                    val requestStarted = System.currentTimeMillis()
-                    try {
-                        result = withContext(Dispatchers.IO) {
-                            client.requestTags(
-                                endpoint = cfg.endpoint,
-                                model = cfg.model,
-                                apiKey = apiKey,
-                                frames = frames,
-                                vocabulary = vocabulary,
-                            )
-                        }
-                        lastDurationMs = System.currentTimeMillis() - requestStarted
-                        bytesSent += frameBytes
-                        break
-                    } catch (e: CloudConfigException) {
-                        lastDurationMs = System.currentTimeMillis() - requestStarted
-                        bytesSent += frameBytes
-                        val message = e.message ?: "云端配置无效"
-                        dao.markItemFailed(
-                            batchId,
-                            item.assetId,
-                            message,
-                            lastDurationMs,
-                            System.currentTimeMillis(),
-                        )
-                        publishProgress(batchId, bytesSent)
-                        fatal = true
-                        failure = message
-                        break
-                    } catch (e: CloudParseException) {
-                        lastDurationMs = System.currentTimeMillis() - requestStarted
-                        bytesSent += frameBytes
-                        failure = e.message ?: "云端返回无法解析"
-                        break
-                    } catch (e: CloudRetryableException) {
-                        lastDurationMs = System.currentTimeMillis() - requestStarted
-                        bytesSent += frameBytes
-                        failure = e.message ?: "云端请求失败"
-                        dao.updateItemAttempts(
-                            batchId,
-                            item.assetId,
-                            attempts,
-                            failure,
-                            System.currentTimeMillis(),
-                        )
-                        publishProgress(batchId, bytesSent)
-                        if (attempts >= CloudRetry.MAX_ATTEMPTS) break
-                        if (!waitForRetry(batchId, CloudRetry.delayFor(attempts))) return
-                    }
-                }
-
-                if (cancelRequestedFor == batchId) {
-                    finalizeCanceled(batchId)
-                    return
-                }
-                if (fatal) {
-                    failBatch(batchId, failure ?: "云端配置无效", bytesSent)
-                    return
-                }
-                val response = result
-                if (response != null) {
-                    writeCloudTags(asset.id, response.tags, System.currentTimeMillis())
-                    // A successful retry clears a previous 「处理失败」 mark.
-                    taggingDao.deleteAssetTags(listOf(asset.id), SystemTags.PROCESS_FAILED)
-                    val usage = response.usage ?: CloudUsage()
-                    dao.markItemDone(
-                        batchId,
-                        item.assetId,
-                        response.tags.size,
-                        usage.promptTokens,
-                        usage.completionTokens,
-                        usage.totalTokens,
-                        lastDurationMs,
-                        System.currentTimeMillis(),
-                    )
-                } else {
-                    db.withTransaction {
-                        dao.markItemFailed(
-                            batchId,
-                            item.assetId,
-                            failure ?: "云端请求失败",
-                            lastDurationMs,
-                            System.currentTimeMillis(),
-                        )
-                        if (attempts >= CloudRetry.MAX_ATTEMPTS) {
-                            markProcessFailed(asset.id)
-                        }
-                    }
-                }
-                publishProgress(batchId, bytesSent)
                 if (pauseRequestedFor == batchId) {
                     pauseFor(batchId, null)
                     return
@@ -593,7 +654,7 @@ class CloudUploadManager(context: Context) {
                 batchId,
                 counts.done,
                 counts.failed,
-                bytesSent,
+                bytesSent.get(),
                 usage.promptTokens,
                 usage.completionTokens,
                 usage.totalTokens,
@@ -607,35 +668,193 @@ class CloudUploadManager(context: Context) {
         } catch (e: Exception) {
             Log.e(TAG, "Cloud worker stopped", e)
             runCatching {
-                failBatch(batchId, "上传中断：${e.message ?: e::class.simpleName}", bytesSent)
+                failBatch(batchId, "上传中断：${e.message ?: e::class.simpleName}", bytesSent.get())
             }
-        } finally {
-            _activity.value = null
         }
     }
 
-    /** Returns false when the wait was interrupted by pause/cancel. */
+    /** Marks up to [limit] queued items RUNNING; only the supervisor claims, so no race. */
+    private suspend fun claimWave(batchId: Long, limit: Int): List<CloudBatchItemEntity> {
+        val claimed = ArrayList<CloudBatchItemEntity>(limit)
+        val now = System.currentTimeMillis()
+        while (claimed.size < limit) {
+            val item = dao.nextQueuedItem(batchId) ?: break
+            dao.markItemRunning(batchId, item.assetId, now)
+            claimed += item
+        }
+        return claimed
+    }
+
+    /**
+     * One item inside a wave: decode, request, persist. Up to MAX_PARALLEL of these run
+     * side by side. Pause/cancel/network exits leave the row RUNNING for the supervisor
+     * to requeue; only the supervisor pauses, cancels or fails the whole batch.
+     */
+    private suspend fun processItem(
+        batchId: Long,
+        item: CloudBatchItemEntity,
+        cfg: CloudConfig,
+        apiKey: String,
+        vocabulary: List<String>,
+        bytesSent: AtomicLong,
+        fatal: AtomicReference<String?>,
+        parallel: AtomicInteger,
+        progressMutex: Mutex,
+    ) {
+        val asset = mediaDao.getById(item.assetId)
+        if (asset == null || asset.deletedAtMs != null) {
+            dao.markItemFailed(
+                batchId,
+                item.assetId,
+                "文件已删除",
+                0L,
+                System.currentTimeMillis(),
+            )
+            progressMutex.withLock { publishProgress(batchId, bytesSent.get()) }
+            return
+        }
+        _activity.update { it?.copy(currentName = asset.displayName) }
+        if (stopWaveRequested(batchId)) return
+        val frames = try {
+            withContext(Dispatchers.IO) { thumbnailer.frames(asset) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Thumbnail failed for asset ${asset.id}", e)
+            db.withTransaction {
+                dao.markItemFailed(
+                    batchId,
+                    item.assetId,
+                    "无法读取缩略帧",
+                    0L,
+                    System.currentTimeMillis(),
+                )
+                // Decoding failed permanently for this media: keep it out of future
+                // batches and surface it in the failure list until manually retried.
+                markProcessFailed(asset.id)
+            }
+            progressMutex.withLock { publishProgress(batchId, bytesSent.get()) }
+            return
+        }
+        val frameBytes = frames.sumOf { it.size.toLong() }
+        var attempts = item.attempts
+        var result: CloudTagResult? = null
+        var failure: String? = null
+        var fatalError = false
+        var lastDurationMs = 0L
+
+        while (attempts < CloudRetry.MAX_ATTEMPTS) {
+            if (stopWaveRequested(batchId)) return
+            attempts += 1
+            val requestStarted = System.currentTimeMillis()
+            try {
+                result = withContext(Dispatchers.IO) {
+                    client.requestTags(
+                        endpoint = cfg.endpoint,
+                        model = cfg.model,
+                        apiKey = apiKey,
+                        frames = frames,
+                        vocabulary = vocabulary,
+                    )
+                }
+                lastDurationMs = System.currentTimeMillis() - requestStarted
+                bytesSent.addAndGet(frameBytes)
+                break
+            } catch (e: CloudConfigException) {
+                lastDurationMs = System.currentTimeMillis() - requestStarted
+                bytesSent.addAndGet(frameBytes)
+                val message = e.message ?: "云端配置无效"
+                dao.markItemFailed(
+                    batchId,
+                    item.assetId,
+                    message,
+                    lastDurationMs,
+                    System.currentTimeMillis(),
+                )
+                progressMutex.withLock { publishProgress(batchId, bytesSent.get()) }
+                fatalError = true
+                failure = message
+                break
+            } catch (e: CloudParseException) {
+                lastDurationMs = System.currentTimeMillis() - requestStarted
+                bytesSent.addAndGet(frameBytes)
+                failure = e.message ?: "云端返回无法解析"
+                break
+            } catch (e: CloudRetryableException) {
+                lastDurationMs = System.currentTimeMillis() - requestStarted
+                bytesSent.addAndGet(frameBytes)
+                // Cancel aborts the sockets; never record that as a failed item.
+                if (stopWaveRequested(batchId)) return
+                failure = e.message ?: "云端请求失败"
+                if (failure.startsWith(RATE_LIMITED)) {
+                    parallel.updateAndGet { current -> maxOf(1, current - 1) }
+                }
+                dao.updateItemAttempts(
+                    batchId,
+                    item.assetId,
+                    attempts,
+                    failure,
+                    System.currentTimeMillis(),
+                )
+                progressMutex.withLock { publishProgress(batchId, bytesSent.get()) }
+                if (attempts >= CloudRetry.MAX_ATTEMPTS) break
+                if (!waitForRetry(batchId, CloudRetry.delayFor(attempts))) return
+            }
+        }
+
+        if (stopWaveRequested(batchId)) return
+        if (fatalError) {
+            fatal.compareAndSet(null, failure ?: "云端配置无效")
+            return
+        }
+        val response = result
+        if (response != null) {
+            writeCloudTags(asset.id, response.tags, System.currentTimeMillis())
+            // A successful retry clears a previous 「处理失败」 mark.
+            taggingDao.deleteAssetTags(listOf(asset.id), SystemTags.PROCESS_FAILED)
+            val usage = response.usage ?: CloudUsage()
+            dao.markItemDone(
+                batchId,
+                item.assetId,
+                response.tags.size,
+                usage.promptTokens,
+                usage.completionTokens,
+                usage.totalTokens,
+                lastDurationMs,
+                System.currentTimeMillis(),
+            )
+        } else {
+            db.withTransaction {
+                dao.markItemFailed(
+                    batchId,
+                    item.assetId,
+                    failure ?: "云端请求失败",
+                    lastDurationMs,
+                    System.currentTimeMillis(),
+                )
+                if (attempts >= CloudRetry.MAX_ATTEMPTS) {
+                    markProcessFailed(asset.id)
+                }
+            }
+        }
+        progressMutex.withLock { publishProgress(batchId, bytesSent.get()) }
+    }
+
+    private fun stopWaveRequested(batchId: Long): Boolean =
+        cancelRequestedFor == batchId || pauseRequestedFor == batchId
+
+    /**
+     * Returns false when pause/cancel/network loss interrupts the wait. The caller just
+     * returns; the supervisor decides between pausing and retrying the wave.
+     */
     private suspend fun waitForRetry(batchId: Long, delayMs: Long): Boolean {
         var waited = 0L
         while (waited < delayMs) {
             delay(minOf(500L, delayMs - waited))
             waited += 500
-            if (cancelRequestedFor == batchId) {
-                finalizeCanceled(batchId)
-                return false
-            }
-            if (pauseRequestedFor == batchId) {
-                pauseFor(batchId, null)
-                return false
-            }
-            if (!hasNetwork()) {
-                pauseFor(batchId, NETWORK_UNAVAILABLE)
-                return false
-            }
-            if (configStore.state.value.onlyWifi && !isWifi()) {
-                pauseFor(batchId, WAIT_WIFI)
-                return false
-            }
+            if (stopWaveRequested(batchId)) return false
+            if (!hasNetwork()) return false
+            if (configStore.state.value.onlyWifi && !isWifi()) return false
         }
         return true
     }
@@ -874,6 +1093,8 @@ class CloudUploadManager(context: Context) {
 
     private companion object {
         const val TAG = "CloudUploadManager"
+        const val MAX_PARALLEL = 4
+        const val RATE_LIMITED = "请求过于频繁"
         const val CHANNEL_ID = "batch_processing"
         const val NOTIFICATION_ID = 4103
         const val MAX_CUSTOM_TAGS = 10

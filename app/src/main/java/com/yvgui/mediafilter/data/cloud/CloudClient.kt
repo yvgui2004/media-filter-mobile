@@ -18,6 +18,7 @@ import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
+import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.SSLException
 import org.json.JSONArray
 import org.json.JSONObject
@@ -25,21 +26,23 @@ import org.json.JSONTokener
 
 /**
  * Minimal OpenAI-compatible Chat Completions client. Blocking on purpose: the upload
- * worker calls it from Dispatchers.IO, one request at a time. Never logs the key,
- * Authorization header or response body.
+ * worker calls it from Dispatchers.IO and runs a few requests in parallel. Never logs
+ * the key, Authorization header or response body.
  */
 class CloudClient {
 
-    @Volatile
-    private var connection: HttpURLConnection? = null
+    /** Requests currently on the wire; abort() disconnects every one of them. */
+    private val connections = ConcurrentHashMap.newKeySet<HttpURLConnection>()
 
+    /** Bumped by abort() so an in-flight request can tell a cancel from a network error. */
     @Volatile
-    private var aborted = false
+    private var abortGeneration = 0L
 
-    /** Disconnects the in-flight request; the waiting worker sees an IOException. */
+    /** Disconnects every in-flight request; the waiting workers see an IOException. */
     fun abort() {
-        aborted = true
-        runCatching { connection?.disconnect() }
+        abortGeneration += 1
+        connections.forEach { runCatching { it.disconnect() } }
+        connections.clear()
     }
 
     fun requestTags(
@@ -153,7 +156,7 @@ class CloudClient {
     }
 
     private fun post(endpoint: String, apiKey: String, body: String): String {
-        aborted = false
+        val generation = abortGeneration
         val url = URL(CloudEndpoint.chatUrl(endpoint))
         val http = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -165,7 +168,7 @@ class CloudClient {
             setRequestProperty("Content-Type", "application/json")
             setRequestProperty("Accept", "application/json")
         }
-        connection = http
+        connections.add(http)
         try {
             http.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val code = http.responseCode
@@ -182,11 +185,13 @@ class CloudClient {
         } catch (e: UnknownHostException) {
             throw CloudRetryableException("无法连接云端服务")
         } catch (e: IOException) {
-            if (aborted) throw CloudRetryableException("已中断")
+            if (generation != abortGeneration) throw CloudRetryableException("已中断")
             throw CloudRetryableException("网络请求失败")
         } finally {
-            connection = null
-            runCatching { http.disconnect() }
+            connections.remove(http)
+            // Do not disconnect a completed request: the socket goes back to the HTTP
+            // keep-alive pool, so the next request skips the TCP/TLS handshake. abort()
+            // disconnects the ones that must be cut off.
         }
     }
 

@@ -7,7 +7,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-private val LightColors = lightColorScheme(
+internal val MediaFilterLightColors = lightColorScheme(
     primary = Jade,
     onPrimary = Color.White,
     primaryContainer = JadeContainer,
@@ -35,7 +35,7 @@ private val LightColors = lightColorScheme(
     onError = Color.White,
 )
 
-private val DarkColors = darkColorScheme(
+internal val MediaFilterDarkColors = darkColorScheme(
     primary = JadeDark,
     onPrimary = JadeDeepDark,
     primaryContainer = JadeContainerDark,
@@ -68,7 +68,7 @@ fun MediaFilterTheme(
     content: @Composable () -> Unit,
 ) {
     MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
+        colorScheme = if (darkTheme) MediaFilterDarkColors else MediaFilterLightColors,
         content = content,
     )
 }

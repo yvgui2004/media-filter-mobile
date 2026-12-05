@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -71,6 +70,7 @@ import com.yvgui.mediafilter.data.repository.ManualAlbumCard
 import com.yvgui.mediafilter.domain.model.MediaAsset
 import com.yvgui.mediafilter.domain.tag.TaggingState
 import com.yvgui.mediafilter.ui.components.FloatingBarContentPadding
+import com.yvgui.mediafilter.ui.components.safeNavigationBarBottom
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -80,6 +80,7 @@ fun SmartAlbumsRoute(
     onOpenManualAlbum: (Long, String) -> Unit,
     onOpenDuplicates: () -> Unit,
     onOpenSearch: () -> Unit,
+    onRequestCreateManual: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val viewModel: SmartAlbumsViewModel = viewModel()
@@ -95,12 +96,10 @@ fun SmartAlbumsRoute(
         onOpenManualAlbum = onOpenManualAlbum,
         onOpenDuplicates = onOpenDuplicates,
         onOpenSearch = onOpenSearch,
+        onRequestCreateManual = onRequestCreateManual,
         onRename = viewModel::renameAlbum,
         onDelete = viewModel::deleteAlbum,
         onTogglePin = viewModel::setPinned,
-        onCreateManual = { name ->
-            viewModel.createManualAlbum(name) { id -> onOpenManualAlbum(id, name) }
-        },
         onRenameManual = viewModel::renameManualAlbum,
         onDeleteManual = viewModel::deleteManualAlbum,
         onStartHash = viewModel::startHashAnalysis,
@@ -118,10 +117,10 @@ private fun SmartAlbumsScreen(
     onOpenManualAlbum: (Long, String) -> Unit,
     onOpenDuplicates: () -> Unit,
     onOpenSearch: () -> Unit,
+    onRequestCreateManual: () -> Unit,
     onRename: (Long, String) -> Unit,
     onDelete: (Long) -> Unit,
     onTogglePin: (Long, Boolean) -> Unit,
-    onCreateManual: (String) -> Unit,
     onRenameManual: (Long, String) -> Unit,
     onDeleteManual: (Long) -> Unit,
     onStartHash: () -> Unit,
@@ -133,7 +132,6 @@ private fun SmartAlbumsScreen(
     var deleteTarget by remember { mutableStateOf<AlbumCard?>(null) }
     var renameManualTarget by remember { mutableStateOf<ManualAlbumCard?>(null) }
     var deleteManualTarget by remember { mutableStateOf<ManualAlbumCard?>(null) }
-    var createManualOpen by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -155,24 +153,28 @@ private fun SmartAlbumsScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = onOpenSearch) {
-                        Icon(Icons.Outlined.Add, contentDescription = "新建智能相册")
+                    TextButton(onClick = onRequestCreateManual) {
+                        Text(
+                            text = "创建相册",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
                 },
             )
         },
     ) { padding ->
+        val bottomInset = safeNavigationBarBottom()
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .navigationBarsPadding(),
+                .padding(padding),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
                 top = 4.dp,
-                bottom = FloatingBarContentPadding,
+                bottom = FloatingBarContentPadding + bottomInset,
             ),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -268,7 +270,7 @@ private fun SmartAlbumsScreen(
                 CreateCard(
                     title = "新建相册",
                     subtitle = "把照片收进自己的相册",
-                    onClick = { createManualOpen = true },
+                    onClick = onRequestCreateManual,
                 )
             }
 
@@ -376,18 +378,6 @@ private fun SmartAlbumsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { deleteManualTarget = null }) { Text("取消") }
-            },
-        )
-    }
-
-    if (createManualOpen) {
-        RenameAlbumDialog(
-            title = "新建相册",
-            initial = "",
-            onDismiss = { createManualOpen = false },
-            onConfirm = { name ->
-                onCreateManual(name)
-                createManualOpen = false
             },
         )
     }

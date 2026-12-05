@@ -9,6 +9,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.yvgui.mediafilter.data.cloud.CloudBatchEntity
 import com.yvgui.mediafilter.data.cloud.CloudBatchItemEntity
 import com.yvgui.mediafilter.data.cloud.CloudDao
+import com.yvgui.mediafilter.data.ocr.AssetTextEntity
+import com.yvgui.mediafilter.data.ocr.OcrDao
+import com.yvgui.mediafilter.data.ocr.OcrKeywordEntity
 import com.yvgui.mediafilter.data.process.ProcessDao
 import com.yvgui.mediafilter.data.process.ProcessItemEntity
 import com.yvgui.mediafilter.data.process.ProcessTaskEntity
@@ -27,8 +30,10 @@ import com.yvgui.mediafilter.data.process.ProcessTaskEntity
         ProcessItemEntity::class,
         CloudBatchEntity::class,
         CloudBatchItemEntity::class,
+        AssetTextEntity::class,
+        OcrKeywordEntity::class,
     ],
-    version = 10,
+    version = 11,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -48,6 +53,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun processDao(): ProcessDao
 
     abstract fun cloudDao(): CloudDao
+
+    abstract fun ocrDao(): OcrDao
 
     companion object {
         @Volatile
@@ -303,6 +310,46 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `asset_text` (
+                      `asset_id` INTEGER NOT NULL,
+                      `text` TEXT NOT NULL,
+                      `line_count` INTEGER NOT NULL,
+                      `char_count` INTEGER NOT NULL,
+                      `state` INTEGER NOT NULL,
+                      `attempts` INTEGER NOT NULL,
+                      `last_error` TEXT,
+                      `updated_at_ms` INTEGER NOT NULL,
+                      PRIMARY KEY(`asset_id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_asset_text_state` ON `asset_text` (`state`)",
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ocr_keyword` (
+                      `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                      `keyword` TEXT NOT NULL,
+                      `tag_id` TEXT NOT NULL,
+                      `created_at_ms` INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_ocr_keyword_keyword` " +
+                        "ON `ocr_keyword` (`keyword`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_ocr_keyword_tag_id` ON `ocr_keyword` (`tag_id`)",
+                )
+            }
+        }
+
         /** Fresh installs skip every migration, so seed the status tag row here. */
         private val SEED_SYSTEM_TAGS = object : RoomDatabase.Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
@@ -328,6 +375,7 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_7_8,
                     MIGRATION_8_9,
                     MIGRATION_9_10,
+                    MIGRATION_10_11,
                 )
                 .addCallback(SEED_SYSTEM_TAGS)
                 .fallbackToDestructiveMigration()

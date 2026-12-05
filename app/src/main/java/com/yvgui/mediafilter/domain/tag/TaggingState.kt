@@ -22,6 +22,9 @@ object TagSource {
 
     /** App-written status tag such as 「处理失败」; not a recognition result. */
     const val SYSTEM = 4
+
+    /** Derived from on-device OCR keyword rules; cleared and re-written on re-recognition. */
+    const val OCR = 5
 }
 
 data class TaggingState(

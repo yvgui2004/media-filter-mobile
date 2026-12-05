@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -208,8 +207,7 @@ private fun SearchScreen(
             selection = selection,
             onOpenViewer = onOpenViewer,
             modifier = Modifier
-                .padding(padding)
-                .navigationBarsPadding(),
+                .padding(padding),
             normalBottomPadding = 28.dp,
             leading = {
                 SearchHeader(
@@ -325,7 +323,7 @@ private fun SearchTopBar(
                         Box(modifier = Modifier.weight(1f)) {
                             if (query.isEmpty()) {
                                 Text(
-                                    text = "搜索文件名或标签",
+                                    text = "搜索文件名、标签或图内文字",
                                     style = MaterialTheme.typography.bodyLarge,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,

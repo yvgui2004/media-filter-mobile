@@ -37,10 +37,10 @@ data class SearchAssetRow(
 @Dao
 interface SearchDao {
 
-    @RawQuery(observedEntities = [MediaAssetEntity::class, AssetTagEntity::class, TagEntity::class])
+    @RawQuery(observedEntities = [MediaAssetEntity::class, AssetTagEntity::class, TagEntity::class, com.yvgui.mediafilter.data.ocr.AssetTextEntity::class])
     fun observeAssets(query: SupportSQLiteQuery): Flow<List<SearchAssetRow>>
 
-    @RawQuery(observedEntities = [MediaAssetEntity::class, AssetTagEntity::class, TagEntity::class])
+    @RawQuery(observedEntities = [MediaAssetEntity::class, AssetTagEntity::class, TagEntity::class, com.yvgui.mediafilter.data.ocr.AssetTextEntity::class])
     fun observeCount(query: SupportSQLiteQuery): Flow<Int>
 
     @Query(

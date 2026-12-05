@@ -61,9 +61,13 @@ object SearchSql {
                         OR stg.label_en LIKE ? ESCAPE '\'
                       )
                   )
+                  OR EXISTS (
+                    SELECT 1 FROM asset_text ot
+                    WHERE ot.asset_id = a.id AND ot.text LIKE ? ESCAPE '\'
+                  )
                 )
             """.trimIndent()
-            repeat(6) { args += like }
+            repeat(7) { args += like }
         }
 
         when (filter.type) {
