@@ -96,6 +96,23 @@ fun MediaGrid(
     val selectionMode = selection.isActive
     val bottomInset = safeNavigationBarBottom()
     val leadingCount = if (leading != null) 1 else 0
+    val scope = rememberCoroutineScope()
+    val returnTarget = LocalViewerReturnTarget.current
+
+    // Lazy-grid item index (headers and the leading slot included) for each asset, so
+    // closing the viewer can bring the grid back to the media it ended on.
+    val itemIndexById = remember(shownSections, showHeaders, leadingCount) {
+        val map = HashMap<Long, Int>(flatAssets.size)
+        var item = leadingCount
+        shownSections.forEach { section ->
+            if (showHeaders) item += 1
+            section.assets.forEach { asset ->
+                map[asset.id] = item
+                item += 1
+            }
+        }
+        map
+    }
 
     val anchors = remember(shownSections, showHeaders, leadingCount) {
         if (!showHeaders) {
@@ -178,6 +195,20 @@ fun MediaGrid(
                                     selection.toggle(asset)
                                 } else {
                                     onOpenViewer(flatAssets, indexById[asset.id] ?: 0)
+                                    // Registered after opening: openViewer clears any
+                                    // previous target first, so returning from a viewer
+                                    // opened elsewhere never scrolls this grid.
+                                    returnTarget?.register { id ->
+                                        itemIndexById[id]?.let { item ->
+                                            // Only scroll when the media is off screen;
+                                            // an on-screen target keeps the grid still.
+                                            val visible = gridState.layoutInfo.visibleItemsInfo
+                                                .any { it.index == item }
+                                            if (!visible) {
+                                                scope.launch { gridState.scrollToItem(item) }
+                                            }
+                                        }
+                                    }
                                 }
                             },
                             onLongClick = {

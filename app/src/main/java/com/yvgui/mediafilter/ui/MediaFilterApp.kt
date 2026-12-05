@@ -90,6 +90,8 @@ import com.yvgui.mediafilter.ui.components.FloatingBarController
 import com.yvgui.mediafilter.ui.components.FloatingNavIsland
 import com.yvgui.mediafilter.ui.components.GlassTone
 import com.yvgui.mediafilter.ui.components.LocalFloatingBarController
+import com.yvgui.mediafilter.ui.components.LocalViewerReturnTarget
+import com.yvgui.mediafilter.ui.components.ViewerReturnTarget
 import com.yvgui.mediafilter.ui.components.SelectionBar
 import com.yvgui.mediafilter.ui.components.SelectionController
 import com.yvgui.mediafilter.ui.components.SelectionIslandOverlay
@@ -131,6 +133,7 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
     val actionsRepository = remember { MediaActionsRepository(context) }
     val selection = rememberSelectionController()
     val floatingBarController = remember { FloatingBarController() }
+    val viewerReturnTarget = remember { ViewerReturnTarget() }
     val stateHolder = rememberSaveableStateHolder()
     val snackbarHostState = remember { SnackbarHostState() }
     val hazeState = remember { HazeState() }
@@ -216,14 +219,24 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
         if (assets.isEmpty()) return
         selection.clear()
         panel = null
+        viewerReturnTarget.clear()
         val request = ViewerRequest(assets, index)
         lastViewer = request
         viewer = request
     }
 
-    fun closeViewer() {
+    fun closeViewer(viewed: MediaAsset? = null) {
+        val opened = viewer
         panel = null
         viewer = null
+        // Bring the grid that opened the viewer back to the media the viewer ended on.
+        // Closing on the same media keeps the grid exactly where the user left it.
+        val openedAsset = opened?.assets?.getOrNull(opened.index)
+        if (viewed != null && opened != null && openedAsset?.id != viewed.id) {
+            viewerReturnTarget.consume()?.invoke(viewed.id)
+        } else {
+            viewerReturnTarget.clear()
+        }
     }
 
     fun handleEnqueued(taskId: Long, accepted: Int, rejected: Int) {
@@ -391,7 +404,10 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
         if (!selection.isActive) panel = null
     }
 
-    CompositionLocalProvider(LocalFloatingBarController provides floatingBarController) {
+    CompositionLocalProvider(
+        LocalFloatingBarController provides floatingBarController,
+        LocalViewerReturnTarget provides viewerReturnTarget,
+    ) {
         Scaffold(
             modifier = modifier.fillMaxSize(),
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -708,7 +724,7 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                     lastViewer?.let { request ->
                         MediaViewerScreen(
                             request = request,
-                            onClose = { closeViewer() },
+                            onClose = { viewed -> closeViewer(viewed) },
                             onShare = { shareAssets(listOf(it)) },
                             onOpenWith = { openWithSystem(listOf(it)) },
                             onOpenPanel = { index, type, asset ->
