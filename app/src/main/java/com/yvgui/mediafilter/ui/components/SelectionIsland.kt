@@ -72,6 +72,7 @@ import com.yvgui.mediafilter.data.repository.ManualAlbumCard
 import com.yvgui.mediafilter.data.repository.MediaActionsRepository
 import com.yvgui.mediafilter.domain.model.MediaAsset
 import com.yvgui.mediafilter.domain.model.MediaType
+import com.yvgui.mediafilter.domain.tag.TagSource
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -519,7 +520,7 @@ private fun InfoPanel(asset: MediaAsset?) {
             overflow = TextOverflow.Ellipsis,
         )
         Text(
-            text = "仅本机索引，不会上传",
+            text = "索引在本机 · 云端标签只上传缩略帧",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -554,8 +555,9 @@ private fun InfoPanel(asset: MediaAsset?) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 tags.take(3).forEach { tag ->
+                    val source = if (tag.source == TagSource.CLOUD) " · 云端" else ""
                     Text(
-                        text = "${tag.labelZh} · ${(tag.confidence * 100).toInt()}%",
+                        text = "${tag.labelZh} · ${(tag.confidence * 100).toInt()}%$source",
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(top = 2.dp),
                     )

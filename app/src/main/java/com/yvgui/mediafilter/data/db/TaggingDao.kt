@@ -76,6 +76,15 @@ interface TaggingDao {
     @Upsert
     suspend fun upsertTags(tags: List<TagEntity>)
 
+    @Query("SELECT * FROM tag WHERE group_key = 'custom' ORDER BY label_zh")
+    fun observeCustomTags(): Flow<List<TagEntity>>
+
+    @Query("SELECT * FROM tag WHERE group_key = 'custom' ORDER BY label_zh")
+    suspend fun customTags(): List<TagEntity>
+
+    @Query("UPDATE tag SET group_key = 'custom_removed' WHERE id = :id AND group_key = 'custom'")
+    suspend fun retireCustomTag(id: String)
+
     @Query(
         """
         SELECT

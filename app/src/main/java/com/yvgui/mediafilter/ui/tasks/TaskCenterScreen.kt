@@ -70,9 +70,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yvgui.mediafilter.MediaFilterApplication
+import com.yvgui.mediafilter.data.cloud.CloudBatchActivity
+import com.yvgui.mediafilter.data.cloud.CloudBatchEntity
+import com.yvgui.mediafilter.data.cloud.CloudConfirmResult
+import com.yvgui.mediafilter.data.db.MediaAssetEntity
 import com.yvgui.mediafilter.data.process.ProcessingManager
 import com.yvgui.mediafilter.data.process.ProcessItemEntity
 import com.yvgui.mediafilter.data.process.ProcessTaskEntity
+import com.yvgui.mediafilter.domain.cloud.CloudBatchStatus
+import com.yvgui.mediafilter.domain.cloud.CloudEndpoint
+import com.yvgui.mediafilter.domain.cloud.CloudMode
 import com.yvgui.mediafilter.domain.model.MediaType
 import com.yvgui.mediafilter.domain.process.PauseReason
 import com.yvgui.mediafilter.domain.process.ProcessActivity
@@ -94,6 +101,21 @@ private enum class TaskFilter(val label: String) {
     DONE("已结束"),
 }
 
+private sealed interface RecentEntry {
+    val id: Long
+    val finishedAt: Long?
+
+    data class Processing(val task: ProcessTaskEntity) : RecentEntry {
+        override val id get() = task.id
+        override val finishedAt get() = task.finishedAtMs
+    }
+
+    data class Cloud(val batch: CloudBatchEntity) : RecentEntry {
+        override val id get() = batch.id
+        override val finishedAt get() = batch.finishedAtMs
+    }
+}
+
 /**
  * Real task center: the recognition card is TaggingManager, the processing cards are
  * the persisted ProcessingManager queue, and the recent section reads finished tasks
@@ -110,29 +132,67 @@ fun TaskCenterRoute(
     val app = context.applicationContext as MediaFilterApplication
     val manager = app.processingManager
     val tagging = app.taggingManager
+    val cloud = app.cloudUploadManager
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
     val tasks by manager.tasks.collectAsStateWithLifecycle(initialValue = emptyList())
     val activity by manager.activity.collectAsStateWithLifecycle()
     val taggingState by tagging.state.collectAsStateWithLifecycle()
+    val cloudConfig by cloud.config.collectAsStateWithLifecycle()
+    val cloudPending by cloud.pendingCount.collectAsStateWithLifecycle()
+    val cloudBatches by cloud.batches.collectAsStateWithLifecycle(initialValue = emptyList())
+    val cloudActivity by cloud.activity.collectAsStateWithLifecycle()
 
     var filter by remember { mutableStateOf(TaskFilter.ALL) }
     var showUploadSheet by remember { mutableStateOf(false) }
+    var previewAssets by remember { mutableStateOf<List<MediaAssetEntity>>(emptyList()) }
+    var loadingCandidates by remember { mutableStateOf(false) }
     var resultTaskId by remember { mutableStateOf<Long?>(null) }
 
     val activeTasks = tasks.filter { ProcessState.fromValue(it.state).isActive }
     val finishedTasks = tasks.filter { ProcessState.fromValue(it.state).isFinished }
-    val failedCount = tasks.count { it.state == ProcessState.FAILED.value }
+    val cloudActive = cloudBatches.firstOrNull { it.status in CloudBatchStatus.ACTIVE }
+    val cloudFinished = cloudBatches.filter { it.status in CloudBatchStatus.FINISHED }
+    val failedCount = tasks.count { it.state == ProcessState.FAILED.value } +
+        cloudFinished.count { it.status == CloudBatchStatus.FAILED }
     val todayDone = tasks.count {
         it.state == ProcessState.COMPLETED.value && isToday(it.finishedAtMs)
+    } + cloudFinished.count {
+        it.status == CloudBatchStatus.DONE && isToday(it.finishedAtMs)
     }
+    val recentEntries = (
+        finishedTasks.map { RecentEntry.Processing(it) } +
+            cloudFinished.map { RecentEntry.Cloud(it) }
+        ).sortedByDescending { it.finishedAt ?: 0L }
     val taggingVisible = taggingState.total > 0 &&
         (taggingState.pending > 0 || taggingState.active > 0 || taggingState.failed > 0 ||
             taggingState.running)
+    val activeCount = activeTasks.size +
+        (if (taggingVisible && taggingState.running) 1 else 0) +
+        (if (cloudActive != null) 1 else 0)
 
     fun note(message: String) {
         scope.launch { snackbarHostState.showSnackbar(message) }
+    }
+
+    fun openCloudUpload() {
+        if (cloudPending <= 0) {
+            note("暂无可上传项")
+            return
+        }
+        if (loadingCandidates) return
+        scope.launch {
+            loadingCandidates = true
+            val items = runCatching { cloud.previewCandidates(20) }.getOrDefault(emptyList())
+            loadingCandidates = false
+            if (items.isEmpty()) {
+                note("暂无可上传项")
+            } else {
+                previewAssets = items
+                showUploadSheet = true
+            }
+        }
     }
 
     Scaffold(
@@ -175,7 +235,7 @@ fun TaskCenterRoute(
         ) {
             item {
                 Text(
-                    text = "本机任务不会上传",
+                    text = "处理在本机 · 云端只发缩略帧",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -183,7 +243,7 @@ fun TaskCenterRoute(
             item {
                 Spacer(Modifier.height(12.dp))
                 SummaryRow(
-                    active = activeTasks.size + if (taggingVisible && taggingState.running) 1 else 0,
+                    active = activeCount,
                     todayDone = todayDone,
                     failed = failedCount + taggingState.failed,
                 )
@@ -247,9 +307,32 @@ fun TaskCenterRoute(
                 }
             }
 
+            if (filter != TaskFilter.DONE && cloudConfig.mode != CloudMode.LOCAL) {
+                item { SectionHeader("云端") }
+                item {
+                    CloudSectionCard(
+                        configured = cloudConfig.configured &&
+                            CloudEndpoint.validate(cloudConfig.endpoint) == null,
+                        pending = cloudPending,
+                        active = cloudActive,
+                        activity = cloudActivity,
+                        onOpenSettings = onOpenSettings,
+                        onConfirm = { openCloudUpload() },
+                        onPause = { cloudActive?.let { cloud.pause(it.id) } },
+                        onResume = { cloudActive?.let { cloud.resume(it.id) } },
+                        onCancel = {
+                            cloudActive?.let { batch ->
+                                cloud.cancel(batch.id)
+                                note("已取消，未发送的缩略帧已丢弃")
+                            }
+                        },
+                    )
+                }
+            }
+
             if (filter != TaskFilter.ACTIVE) {
                 item { SectionHeader("最近任务") }
-                if (finishedTasks.isEmpty()) {
+                if (recentEntries.isEmpty()) {
                     item {
                         EmptySection(
                             text = "完成和失败的任务会留在这里。",
@@ -258,34 +341,48 @@ fun TaskCenterRoute(
                         )
                     }
                 } else {
-                    items(finishedTasks, key = { it.id }) { task ->
-                        FinishedCard(
-                            task = task,
-                            onOpen = { resultTaskId = task.id },
-                            onRetry = {
-                                manager.retryFailed(task.id)
-                                note("只重试失败的 ${task.failedItems} 项")
-                            },
-                            onRemove = {
-                                manager.remove(task.id)
-                                note("已从列表移除")
-                            },
-                        )
+                    items(
+                        recentEntries,
+                        key = { entry ->
+                            when (entry) {
+                                is RecentEntry.Processing -> "p-${entry.id}"
+                                is RecentEntry.Cloud -> "c-${entry.id}"
+                            }
+                        },
+                    ) { entry ->
+                        when (entry) {
+                            is RecentEntry.Processing -> FinishedCard(
+                                task = entry.task,
+                                onOpen = { resultTaskId = entry.task.id },
+                                onRetry = {
+                                    manager.retryFailed(entry.task.id)
+                                    note("只重试失败的 ${entry.task.failedItems} 项")
+                                },
+                                onRemove = {
+                                    manager.remove(entry.task.id)
+                                    note("已从列表移除")
+                                },
+                            )
+
+                            is RecentEntry.Cloud -> CloudFinishedCard(
+                                batch = entry.batch,
+                                onRetry = {
+                                    cloud.retryFailed(entry.batch.id)
+                                    note("只重试失败的 ${entry.batch.failedItems} 项")
+                                },
+                                onRemove = {
+                                    scope.launch {
+                                        cloud.remove(entry.batch.id)
+                                        note("已从列表移除")
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
             }
 
-            if (filter == TaskFilter.ALL) {
-                item { SectionHeader("云端") }
-                item {
-                    CloudPendingCard(
-                        onConfirm = { showUploadSheet = true },
-                        onLocalOnly = { note("云端识别将在阶段 E 接入，本批不会上传") },
-                    )
-                }
-            }
-
-            if (tasks.isEmpty() && !taggingVisible) {
+            if (tasks.isEmpty() && !taggingVisible && cloudFinished.isEmpty()) {
                 item {
                     Spacer(Modifier.height(18.dp))
                     Text(
@@ -300,15 +397,31 @@ fun TaskCenterRoute(
 
     if (showUploadSheet) {
         UploadConfirmSheet(
-            itemCount = 18,
+            assets = previewAssets,
             onDismiss = { showUploadSheet = false },
             onLocalOnly = {
                 showUploadSheet = false
-                note("演示：本批已改为仅本地识别")
+                note("本批保持仅本地，不会上传")
             },
-            onConfirm = {
-                showUploadSheet = false
-                note("演示：云端上传将在阶段 E 接入")
+            onConfirm = { ids ->
+                scope.launch {
+                    when (val result = cloud.confirmUpload(ids)) {
+                        is CloudConfirmResult.Started -> {
+                            showUploadSheet = false
+                            note("已开始上传 ${ids.size} 项缩略帧")
+                        }
+                        CloudConfirmResult.NotConfigured -> {
+                            showUploadSheet = false
+                            note("请先完成云端配置")
+                        }
+                        CloudConfirmResult.AlreadyActive ->
+                            note("已有上传任务在进行")
+                        CloudConfirmResult.Empty -> {
+                            showUploadSheet = false
+                            note("候选已变化，请重新打开确认")
+                        }
+                    }
+                }
             },
         )
     }
@@ -789,34 +902,238 @@ private fun FinishedCard(
 }
 
 @Composable
-private fun CloudPendingCard(onConfirm: () -> Unit, onLocalOnly: () -> Unit) {
+private fun CloudSectionCard(
+    configured: Boolean,
+    pending: Int,
+    active: CloudBatchEntity?,
+    activity: CloudBatchActivity?,
+    onOpenSettings: () -> Unit,
+    onConfirm: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    if (active != null) {
+        val running = active.status == CloudBatchStatus.RUNNING
+        val paused = active.status == CloudBatchStatus.PAUSED
+        val processed = active.uploadedItems + active.failedItems
+        val fraction = if (active.itemCount > 0) {
+            processed / active.itemCount.toFloat()
+        } else {
+            0f
+        }
+        TaskCard {
+            TaskHeader(
+                icon = Icons.Outlined.CloudQueue,
+                title = "云端识别",
+                subtitle = when {
+                    running ->
+                        "$processed / ${active.itemCount} 项 · 发送 ${formatSize(active.bytesSent)}"
+                    paused ->
+                        "成功 ${active.uploadedItems} 项 · ${active.lastError ?: "已暂停"}"
+                    else -> "${active.itemCount} 项等待开始"
+                },
+                pill = when {
+                    running -> "上传中"
+                    paused -> "已暂停"
+                    else -> "排队中"
+                },
+                pillColor = if (running) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.secondary
+                },
+                pillContainer = if (running) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.secondaryContainer
+                },
+            )
+            if (running || paused) {
+                TaskProgress(
+                    progress = fraction,
+                    percent = "${(fraction * 100).toInt()}%",
+                    eta = when {
+                        running -> activity?.currentName?.let { "正在发送 $it" } ?: "正在生成缩略帧"
+                        else -> "已完成 ${active.uploadedItems} 项"
+                    },
+                )
+            }
+            TaskFootNote(
+                text = when {
+                    paused && active.lastError != null -> active.lastError
+                    running -> "只上传缩略帧；原图、位置与文件名留在本机"
+                    else -> "确认后才会开始上传"
+                },
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                if (running) {
+                    TextButton(onClick = onPause) {
+                        Icon(
+                            Icons.Outlined.Pause,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.size(6.dp))
+                        Text("暂停")
+                    }
+                }
+                if (paused) {
+                    TextButton(onClick = onResume) {
+                        Icon(
+                            Icons.Filled.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.size(6.dp))
+                        Text("继续")
+                    }
+                }
+                if (running || paused || active.status == CloudBatchStatus.CONFIRMED) {
+                    TextButton(onClick = onCancel) { Text("取消") }
+                }
+            }
+        }
+        return
+    }
+
+    if (!configured) {
+        TaskCard {
+            TaskHeader(
+                icon = Icons.Outlined.CloudQueue,
+                title = "云端识别",
+                subtitle = "填写端点、模型与 API Key 后即可使用",
+                pill = "未配置",
+                pillColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                pillContainer = MaterialTheme.colorScheme.surfaceContainerHigh,
+            )
+            TaskFootNote("每批缩略帧都需要你确认，未确认不会发出请求")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                FilledTonalButton(onClick = onOpenSettings) {
+                    Text("去设置")
+                    Spacer(Modifier.size(4.dp))
+                    Icon(
+                        Icons.Outlined.ChevronRight,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    if (pending > 0) {
+        TaskCard {
+            TaskHeader(
+                icon = Icons.Outlined.CloudQueue,
+                title = "云端识别",
+                subtitle = "$pending 项待确认 · 本批最多 20 项",
+                pill = "待确认",
+                pillColor = MaterialTheme.colorScheme.secondary,
+                pillContainer = MaterialTheme.colorScheme.secondaryContainer,
+            )
+            TaskFootNote("只上传缩略帧；原图、位置与文件名留在本机")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = onOpenSettings) { Text("云端设置") }
+                FilledTonalButton(onClick = onConfirm) {
+                    Text("查看并确认")
+                    Spacer(Modifier.size(4.dp))
+                    Icon(
+                        Icons.Outlined.ChevronRight,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+        return
+    }
+
     TaskCard {
         TaskHeader(
             icon = Icons.Outlined.CloudQueue,
             title = "云端识别",
-            subtitle = "阶段 E 接入 · 本批不会上传",
-            pill = "未启用",
-            pillColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            pillContainer = MaterialTheme.colorScheme.surfaceContainerHigh,
+            subtitle = "暂无可上传项",
+            pill = "已就绪",
+            pillColor = MaterialTheme.colorScheme.primary,
+            pillContainer = MaterialTheme.colorScheme.primaryContainer,
         )
-        TaskFootNote("只上传缩略帧，原图、位置与文件名留在本机")
+        TaskFootNote("本地结果较明确，或这些素材已经完成云端识别")
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
         ) {
-            TextButton(onClick = onLocalOnly) { Text("仅本地识别") }
-            Spacer(Modifier.weight(1f))
-            FilledTonalButton(onClick = onConfirm, enabled = false) {
-                Text("查看并确认")
-                Spacer(Modifier.size(4.dp))
-                Icon(
-                    Icons.Outlined.ChevronRight,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
+            TextButton(onClick = onOpenSettings) { Text("云端设置") }
+        }
+    }
+}
+
+@Composable
+private fun CloudFinishedCard(
+    batch: CloudBatchEntity,
+    onRetry: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    val done = batch.status == CloudBatchStatus.DONE
+    val failed = batch.status == CloudBatchStatus.FAILED
+    val pillColor = when {
+        done -> MaterialTheme.colorScheme.primary
+        failed -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val pillContainer = when {
+        done -> MaterialTheme.colorScheme.primaryContainer
+        failed -> MaterialTheme.colorScheme.error.copy(alpha = 0.12f)
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    TaskCard {
+        TaskHeader(
+            icon = when {
+                done -> Icons.Outlined.CheckCircle
+                failed -> Icons.Outlined.ErrorOutline
+                else -> Icons.Outlined.CloudQueue
+            },
+            tint = pillColor,
+            container = pillContainer,
+            title = "云端识别",
+            subtitle = when {
+                done -> "成功 ${batch.uploadedItems} 项 · 发送 ${formatSize(batch.bytesSent)} · " +
+                    formatTaskTime(batch.finishedAtMs)
+                failed -> "成功 ${batch.uploadedItems} 项 · 失败 ${batch.failedItems} 项"
+                else -> "已取消 · 成功 ${batch.uploadedItems} 项"
+            },
+            pill = when {
+                done -> "已完成"
+                failed -> "${batch.failedItems} 项失败"
+                else -> "已取消"
+            },
+            pillColor = pillColor,
+            pillContainer = pillContainer,
+        )
+        if (failed) {
+            TaskFootNote(batch.lastError ?: "云端请求失败")
+        } else if (done && batch.failedItems > 0) {
+            TaskFootNote("${batch.failedItems} 项失败 · ${batch.lastError ?: "可单独重试"}")
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            if (failed || (done && batch.failedItems > 0)) {
+                TextButton(onClick = onRetry) { Text("重试") }
             }
+            TextButton(onClick = onRemove) { Text("移除") }
         }
     }
 }

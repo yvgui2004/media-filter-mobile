@@ -17,8 +17,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
@@ -26,10 +26,12 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -47,12 +49,12 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -60,27 +62,36 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.yvgui.mediafilter.MediaFilterApplication
+import com.yvgui.mediafilter.data.db.MediaAssetEntity
+import com.yvgui.mediafilter.domain.cloud.CloudEndpoint
+import com.yvgui.mediafilter.domain.cloud.CloudMode
+import com.yvgui.mediafilter.data.cloud.CloudConfirmResult
+import com.yvgui.mediafilter.data.cloud.CloudTestResult
+import java.util.Locale
 import kotlinx.coroutines.launch
 
-private enum class CloudMode(val label: String) {
-    LOCAL("纯本地"),
-    MIXED("混合"),
-    CLOUD("全云端"),
+private sealed interface TestUi {
+    data object Idle : TestUi
+    data object Testing : TestUi
+    data class Ok(val millis: Long) : TestUi
+    data class Error(val message: String) : TestUi
 }
-
-private enum class TestState { IDLE, TESTING, OK }
 
 private const val MaxTags = 10
 private const val MaxTagLength = 20
 
 /**
- * Stage E settings demo: cloud custom tags and per-batch upload confirmation.
- * Nothing is persisted and no request leaves the device.
+ * Real Stage E settings: mode, endpoint, model, Keystore-backed key, connection test,
+ * custom tags, and the candidate queue. Nothing is uploaded from this screen without
+ * opening the confirmation sheet.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -88,22 +99,51 @@ fun CloudSettingsRoute(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val manager = (context.applicationContext as MediaFilterApplication).cloudUploadManager
+    val config by manager.config.collectAsStateWithLifecycle()
+    val pending by manager.pendingCount.collectAsStateWithLifecycle()
+    val tags by manager.observeCustomTags().collectAsStateWithLifecycle(initialValue = emptyList())
+
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    var mode by remember { mutableStateOf(CloudMode.MIXED) }
-    var endpoint by rememberSaveable {
-        mutableStateOf("https://dashscope.aliyuncs.com/compatible-mode/v1")
-    }
-    var model by rememberSaveable { mutableStateOf("qwen-vl-plus") }
-    var testState by remember { mutableStateOf(TestState.IDLE) }
-    val tags = remember { mutableStateListOf("自行车", "乐器", "手办", "咖啡杯", "绿植") }
+    var endpoint by rememberSaveable { mutableStateOf(config.endpoint) }
+    var model by rememberSaveable { mutableStateOf(config.model) }
+    var endpointFocused by remember { mutableStateOf(false) }
+    var testUi by remember { mutableStateOf<TestUi>(TestUi.Idle) }
     var showAddTag by remember { mutableStateOf(false) }
+    var showKeyDialog by remember { mutableStateOf(false) }
     var showUpload by remember { mutableStateOf(false) }
+    var preview by remember { mutableStateOf<List<MediaAssetEntity>>(emptyList()) }
+    var preparing by remember { mutableStateOf(false) }
 
     fun note(message: String) {
         scope.launch { snackbarHostState.showSnackbar(message) }
     }
+
+    fun openUpload() {
+        if (pending <= 0) {
+            note("暂无可上传项")
+            return
+        }
+        if (preparing) return
+        scope.launch {
+            preparing = true
+            val items = runCatching { manager.previewCandidates(20) }.getOrDefault(emptyList())
+            preparing = false
+            if (items.isEmpty()) {
+                note("暂无可上传项")
+            } else {
+                preview = items
+                showUpload = true
+            }
+        }
+    }
+
+    val endpointError = CloudEndpoint.validate(endpoint)
+        ?.takeIf { endpoint.isNotEmpty() && !endpointFocused }
+    val cloudEnabled = config.mode != CloudMode.LOCAL
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -129,7 +169,6 @@ fun CloudSettingsRoute(
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
                     }
                 },
-                actions = { DemoTag() },
             )
         },
     ) { padding ->
@@ -153,16 +192,19 @@ fun CloudSettingsRoute(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CloudMode.entries.forEach { entry ->
                         FilterChip(
-                            selected = mode == entry,
-                            onClick = { mode = entry },
+                            selected = config.mode == entry,
+                            onClick = {
+                                manager.setMode(entry)
+                                testUi = TestUi.Idle
+                            },
                             label = { Text(entry.label) },
                         )
                     }
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = when (mode) {
-                        CloudMode.LOCAL -> "照片不离开设备，只使用内置 26 类标签。"
+                    text = when (config.mode) {
+                        CloudMode.LOCAL -> "照片不离开设备，只使用内置 8 类标签。"
                         CloudMode.MIXED -> "本地拿不准时才上传缩略帧，每批都需要你确认。"
                         CloudMode.CLOUD -> "所有识别在云端完成；原图仍不会上传，只发缩略帧。"
                     },
@@ -176,42 +218,81 @@ fun CloudSettingsRoute(
                 SettingsCard {
                     OutlinedTextField(
                         value = endpoint,
-                        onValueChange = { endpoint = it },
-                        modifier = Modifier.fillMaxWidth(),
+                        onValueChange = {
+                            endpoint = it
+                            manager.setEndpoint(it)
+                            testUi = TestUi.Idle
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { endpointFocused = it.isFocused },
                         label = { Text("服务端点") },
+                        placeholder = { Text("https://example.com/v1") },
                         leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null) },
                         singleLine = true,
+                        enabled = cloudEnabled,
+                        isError = endpointError != null,
+                        supportingText = {
+                            Text(endpointError ?: "填写基础地址，App 自动追加 /chat/completions")
+                        },
                         shape = RoundedCornerShape(14.dp),
                     )
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = model,
-                        onValueChange = { model = it },
+                        onValueChange = {
+                            model = it
+                            manager.setModel(it)
+                            testUi = TestUi.Idle
+                        },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text("模型") },
+                        placeholder = { Text("qwen-vl-plus") },
                         leadingIcon = { Icon(Icons.Outlined.Tune, contentDescription = null) },
                         singleLine = true,
+                        enabled = cloudEnabled,
                         shape = RoundedCornerShape(14.dp),
                     )
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
-                        value = "sk-demo-••••3f7a",
+                        value = if (config.hasKey) {
+                            "•••• •••• ${config.keyLast4.orEmpty()}"
+                        } else {
+                            "未设置"
+                        },
                         onValueChange = {},
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text("API Key") },
                         leadingIcon = { Icon(Icons.Outlined.Key, contentDescription = null) },
                         trailingIcon = {
-                            TextButton(onClick = { note("演示：密钥输入未接入") }) {
-                                Text("更换")
+                            TextButton(
+                                onClick = { showKeyDialog = true },
+                                enabled = cloudEnabled,
+                            ) {
+                                Text(if (config.hasKey) "更换" else "设置")
                             }
                         },
                         readOnly = true,
                         singleLine = true,
+                        enabled = cloudEnabled,
                         shape = RoundedCornerShape(14.dp),
                         supportingText = {
-                            Text("只显示末四位 · 密钥保存在 Android Keystore")
+                            Text("用 Android Keystore 加密，只显示末四位")
                         },
                     )
+                    if (config.hasKey) {
+                        TextButton(
+                            onClick = {
+                                manager.clearApiKey()
+                                testUi = TestUi.Idle
+                                note("已清除 API Key")
+                            },
+                            enabled = cloudEnabled,
+                            contentPadding = PaddingValues(horizontal = 0.dp),
+                        ) {
+                            Text("清除密钥")
+                        }
+                    }
                     Spacer(Modifier.height(4.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -219,18 +300,23 @@ fun CloudSettingsRoute(
                     ) {
                         OutlinedButton(
                             onClick = {
-                                if (testState != TestState.TESTING) {
-                                    testState = TestState.TESTING
+                                if (testUi != TestUi.Testing) {
+                                    testUi = TestUi.Testing
                                     scope.launch {
-                                        delay(900)
-                                        testState = TestState.OK
-                                        note("演示：连接测试通过")
+                                        testUi = when (val result = manager.testConnection()) {
+                                            is CloudTestResult.Success ->
+                                                TestUi.Ok(result.millis)
+                                            is CloudTestResult.Failure ->
+                                                TestUi.Error(result.message)
+                                        }
                                     }
                                 }
                             },
+                            enabled = cloudEnabled && config.configured &&
+                                testUi != TestUi.Testing,
                             shape = RoundedCornerShape(14.dp),
                         ) {
-                            if (testState == TestState.TESTING) {
+                            if (testUi == TestUi.Testing) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(16.dp),
                                     strokeWidth = 2.dp,
@@ -243,8 +329,8 @@ fun CloudSettingsRoute(
                         }
                         Spacer(Modifier.size(12.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            when (testState) {
-                                TestState.OK -> {
+                            when (val state = testUi) {
+                                is TestUi.Ok -> {
                                     Icon(
                                         Icons.Outlined.CheckCircle,
                                         contentDescription = null,
@@ -253,17 +339,34 @@ fun CloudSettingsRoute(
                                     )
                                     Spacer(Modifier.size(5.dp))
                                     Text(
-                                        "连接正常 · 320 ms",
+                                        "连接正常 · ${state.millis} ms",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.primary,
                                     )
                                 }
-                                TestState.TESTING -> Text(
+
+                                is TestUi.Error -> {
+                                    Icon(
+                                        Icons.Outlined.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(Modifier.size(5.dp))
+                                    Text(
+                                        state.message,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+
+                                TestUi.Testing -> Text(
                                     "正在请求服务端点…",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                TestState.IDLE -> Text(
+
+                                TestUi.Idle -> Text(
                                     "尚未测试",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -271,13 +374,59 @@ fun CloudSettingsRoute(
                             }
                         }
                     }
+                    if (!cloudEnabled) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "纯本地模式下不会请求云端；切换到混合或全云端后可配置。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            item { SectionLabel("上传网络") }
+            item {
+                SettingsCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Outlined.Wifi,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.size(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = "仅 Wi-Fi 上传",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = if (config.onlyWifi) {
+                                    "移动网络下会等待 Wi-Fi，连上后自动继续"
+                                } else {
+                                    "允许使用移动网络（默认）"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = config.onlyWifi,
+                            onCheckedChange = { manager.setOnlyWifi(it) },
+                        )
+                    }
                 }
             }
 
             item { SectionLabel("自定义标签", trailing = "${tags.size} / $MaxTags") }
             item {
                 Text(
-                    text = "云端识别会使用这些标签；最多 10 个，每个 20 字。",
+                    text = "云端识别会使用这些标签；最多 10 个，每个 20 字。删除只影响后续识别，已有标签不受影响。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -291,16 +440,18 @@ fun CloudSettingsRoute(
                             InputChip(
                                 selected = false,
                                 onClick = {},
-                                label = { Text(tag) },
+                                label = { Text(tag.labelZh) },
                                 trailingIcon = {
                                     Icon(
                                         Icons.Outlined.Close,
-                                        contentDescription = "移除 $tag",
+                                        contentDescription = "移除 ${tag.labelZh}",
                                         modifier = Modifier
                                             .size(16.dp)
                                             .clickable {
-                                                tags.remove(tag)
-                                                note("演示：已移除标签「$tag」")
+                                                scope.launch {
+                                                    manager.removeCustomTag(tag.id)
+                                                    note("已移除「${tag.labelZh}」，已有标签保留")
+                                                }
                                             },
                                     )
                                 },
@@ -370,7 +521,7 @@ fun CloudSettingsRoute(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { showUpload = true }
+                            .clickable(enabled = cloudEnabled) { openUpload() }
                             .padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -389,7 +540,12 @@ fun CloudSettingsRoute(
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "18 张缩略帧 · 约 2.4 MB",
+                                text = when {
+                                    !cloudEnabled -> "纯本地模式不会上传"
+                                    preparing -> "正在读取候选…"
+                                    pending <= 0 -> "暂无可上传项"
+                                    else -> "$pending 项 · 约 ${estimateText(pending)}"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -414,7 +570,7 @@ fun CloudSettingsRoute(
                     )
                     Spacer(Modifier.size(8.dp))
                     Text(
-                        text = "原图、位置与文件名不会离开设备；缩略帧（长边 768 px、JPEG）只用于生成标签，任务结束后按缓存策略删除。",
+                        text = "原图、位置与文件名不会离开设备；缩略帧（长边 768 px、JPEG）只用于生成标签，不写入磁盘。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -424,7 +580,7 @@ fun CloudSettingsRoute(
             item {
                 Spacer(Modifier.height(20.dp))
                 Text(
-                    text = "演示界面：识别模式、云端配置与标签不会保存。",
+                    text = "配置保存在本机；未确认的批次不会发出任何请求。",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -436,48 +592,62 @@ fun CloudSettingsRoute(
         AddTagDialog(
             onDismiss = { showAddTag = false },
             onAdd = { tag ->
-                val trimmed = tag.trim()
-                when {
-                    trimmed.isEmpty() -> Unit
-                    tags.size >= MaxTags -> note("最多 10 个自定义标签")
-                    tags.any { it.equals(trimmed, ignoreCase = true) } -> note("已存在同名标签")
-                    else -> {
-                        tags.add(trimmed)
+                scope.launch {
+                    val error = manager.addCustomTag(tag)
+                    if (error == null) {
                         showAddTag = false
-                        note("演示：已添加标签「$trimmed」")
+                        note("已添加标签「${tag.trim()}」")
+                    } else {
+                        note(error)
                     }
                 }
             },
         )
     }
-    if (showUpload) {
-        UploadConfirmSheet(
-            itemCount = 18,
-            onDismiss = { showUpload = false },
-            onLocalOnly = {
-                showUpload = false
-                note("演示：本批已改为仅本地识别")
-            },
-            onConfirm = {
-                showUpload = false
-                note("演示：已确认上传 18 张缩略帧")
+    if (showKeyDialog) {
+        ApiKeyDialog(
+            hasKey = config.hasKey,
+            onDismiss = { showKeyDialog = false },
+            onSave = { key ->
+                manager.saveApiKey(key).fold(
+                    onSuccess = {
+                        showKeyDialog = false
+                        testUi = TestUi.Idle
+                        note("密钥已加密保存")
+                    },
+                    onFailure = { note(it.message ?: "保存失败") },
+                )
             },
         )
     }
-}
-
-@Composable
-private fun DemoTag() {
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(end = 16.dp),
-    ) {
-        Text(
-            text = "演示",
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+    if (showUpload) {
+        UploadConfirmSheet(
+            assets = preview,
+            onDismiss = { showUpload = false },
+            onLocalOnly = {
+                showUpload = false
+                note("本批保持仅本地，不会上传")
+            },
+            onConfirm = { ids ->
+                scope.launch {
+                    when (val result = manager.confirmUpload(ids)) {
+                        is CloudConfirmResult.Started -> {
+                            showUpload = false
+                            note("已开始上传 ${ids.size} 项缩略帧")
+                        }
+                        CloudConfirmResult.NotConfigured -> {
+                            showUpload = false
+                            note("请先完成云端配置")
+                        }
+                        CloudConfirmResult.AlreadyActive ->
+                            note("已有上传任务在进行")
+                        CloudConfirmResult.Empty -> {
+                            showUpload = false
+                            note("候选已变化，请重新打开确认")
+                        }
+                    }
+                }
+            },
         )
     }
 }
@@ -543,7 +713,7 @@ private fun AddTagDialog(onDismiss: () -> Unit, onAdd: (String) -> Unit) {
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "标签用于云端识别；本地识别仍使用内置的 26 类。",
+                    text = "标签用于云端识别；本地识别仍使用内置的 8 类。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -558,4 +728,56 @@ private fun AddTagDialog(onDismiss: () -> Unit, onAdd: (String) -> Unit) {
             TextButton(onClick = onDismiss) { Text("取消") }
         },
     )
+}
+
+@Composable
+private fun ApiKeyDialog(
+    hasKey: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    var text by rememberSaveable { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (hasKey) "更换 API Key" else "设置 API Key") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("API Key") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    shape = RoundedCornerShape(14.dp),
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "保存后只显示末四位；明文不写入日志、数据库或崩溃上报。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onSave(text) }, enabled = text.isNotBlank()) {
+                Text("保存")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
+}
+
+private fun estimateText(items: Int): String {
+    val low = items * 50_000L
+    val high = items * 80_000L
+    fun format(bytes: Long): String = if (bytes >= 1_000_000) {
+        String.format(Locale.ROOT, "%.1f MB", bytes / 1_000_000.0)
+    } else {
+        "${(bytes + 999) / 1_000} KB"
+    }
+    return "${format(low)}–${format(high)}"
 }

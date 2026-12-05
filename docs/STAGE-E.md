@@ -1,0 +1,107 @@
+# 阶段 E · 云端打标
+
+- 状态：**已完成，MuMu Nx 模拟器验收通过；vivo V2405A 真机安装检查**
+- 日期：2026-12-05
+- 设备：MuMu Nx（Android 15 / API 35，1260×2800，x86_64 + ARM 转译）；vivo V2405A（Android 17 / API 37，arm64，1260×2800）
+- 关联：[`STAGE-E-DESIGN.md`](STAGE-E-DESIGN.md)、[`STAGE-D.md`](STAGE-D.md)
+
+---
+
+## 1. 本阶段交付
+
+| 项 | 实现 |
+|---|---|
+| 协议 | OpenAI 兼容 `POST {endpoint}/chat/completions`，`Authorization: Bearer`，`temperature=0`、`max_tokens=256`；端点自动补齐 `/chat/completions` |
+| 识别模式 | 纯本地（默认，不出网）/ 混合（本地没把握时才上传）/ 全云端（照片 + 视频） |
+| 候选集 | 排除已删除、已有云端标签、永久失败和正被批次占用的素材；混合模式只取本地已完成、且没有任何标签或最高本地置信度 < 0.35 的照片 |
+| 上传单位 | 照片 1 帧；视频取 30% 与 70% 两帧，同一请求内两个 `image_url` |
+| 缩略帧 | 长边 768 px、JPEG q80，超 150 KB 逐级降质，最低 q50；只在内存生成，不写磁盘 |
+| 确认 | 每一批都必须确认，不可关闭；每批最多 20 项（硬上限 50）；确认页显示缩略图、项数、帧数与体积区间 |
+| 配置 | 模式、端点、模型、API Key、仅 Wi-Fi；端点校验（非本机必须 HTTPS）；测试连接显示耗时与错误 |
+| API Key | Android Keystore AES-256-GCM 加密，密文与 IV 长度写入 SharedPreferences，界面只显示末四位，不写日志 |
+| 自定义标签 | 最多 10 个、每个 20 字；进入提示词白名单；删除只影响后续识别，历史标签保留 |
+| 提示词 | 内置 8 类中文标签（人物、屏幕、电脑、手机、食物、猫、狗、车）+ 自定义标签；返回 JSON 只接受白名单内标签 |
+| 响应解析 | 兼容纯 JSON、代码围栏、夹在散文里的 JSON；置信度 0–1 或百分数归一；< 0.5 丢弃；每名取最高；最多 5 个 |
+| 持久化 | Room v7：`cloud_batch` / `cloud_batch_item`；迁移 6→7 只建新表 |
+| 执行 | 单 worker 串行上传；暂停/继续/取消/重试；可重试错误 2s/8s/30s 退避共 3 次；配置类错误立即终止整批 |
+| 恢复 | 应用重启时把 RUNNING 批次改为 PAUSED（「应用重启，已暂停」），运行中的条目回队列；无网络暂停，恢复网络或关闭仅 Wi-Fi 后自动继续 |
+| 标签合并 | 云端标签写入 `asset_tag`（`source=2`），搜索计数、智能相册、信息面板与本地标签同源；信息面板标「云端」并显示置信度 |
+| 通知 | 批次结束通知（通道 `batch_processing`，点击回任务中心） |
+| 网络安全 | `network_security_config` 默认禁明文；仅 `localhost` / `127.0.0.1` / `10.0.2.2` 允许 HTTP；不跟随重定向；响应上限 1 MB |
+
+---
+
+## 2. 架构
+
+```
+CloudSettingsScreen ──▶ CloudConfigStore（SharedPreferences + Keystore AES-GCM）
+TaskCenterScreen ──previewCandidates──▶ CloudDao.candidates（Room SQL）
+        │ 确认
+        ▼
+CloudUploadManager（单 worker，StateFlow 只放瞬时进度）
+        │
+        ├─ CloudThumbnailer：ImageDecoder / MediaMetadataRetriever → JPEG（内存）
+        ├─ CloudClient：HttpURLConnection（超时/状态码/中断）
+        ├─ CloudPrompt：提示词构建 + 白名单解析
+        └─ CloudDao：批次/条目状态机 + asset_tag 写入
+```
+
+- 批次与条目状态全部落 Room，暂停/取消置标志位；取消时 `client.abort()` 断开在途连接，未发送的帧直接丢弃。
+- 暂停是「完成当前项再停」：在途请求返回后先写完该条，再在下一项开始前暂停；取消则立即断开。
+- 标签写入与条目完成在同一事务里，避免「标签已写、条目未完成」的重复上传。
+- 缩略帧不落盘（设计稿写的是 `cache/cloud/<batchId>`，实现改为纯内存，更安全，界面文案同步为「不写入磁盘」）。
+
+## 3. 请求与提示词
+
+请求体（摘要）：
+
+```json
+{
+  "model": "qwen-vl-plus",
+  "temperature": 0,
+  "max_tokens": 256,
+  "messages": [
+    {"role": "system", "content": "…只从给定标签中选择…返回 JSON…"},
+    {"role": "user", "content": [
+      {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,…"}},
+      {"type": "text", "text": "请从这些标签中选择：人物、屏幕、电脑、手机、食物、猫、狗、车、figure"}
+    ]}
+  ]
+}
+```
+
+视频在同一请求里放两个 `image_url`（30% / 70%），并提示「以下两帧来自同一段视频，请综合两帧内容标注」。
+
+解析规则：优先读取 `choices[0].message.content`（字符串或 `[{type:"text",text:"…"}]` 数组）；去掉代码围栏；只保留白名单内的标签；置信度 >1 按百分数除以 100，夹紧到 0–1，< 0.5 丢弃；同名取最高；最多 5 个。
+
+## 4. 实测记录（MuMu Nx，本地 mock OpenAI 服务）
+
+| 场景 | 结果 |
+|---|---|
+| 测试连接 | 「连接正常 · 5 ms」，mock 收到 Bearer 与 64×64 测试帧 |
+| 混合模式批次 | 8/8 成功，8 个请求各 1 帧，共 151,692 B；只写入「猫」（「手办」不在白名单被丢弃） |
+| 全云端批次 | 20 项 / 33 帧，13 个视频请求为 `images=2`；19/20 成功（FFV1 MKV 无法抽帧，条目失败「无法读取缩略帧」），共 631,498 B |
+| 自定义标签 | 添加 `figure` 后新批次写入 `cat=19` 与 `custom:f85bdc67=19`；白名单外的「手办」仍被丢弃 |
+| 搜索合并 | 标签 «猫» 计数 19；文本 `figure` 命中 19 项；信息面板显示「猫 · 92% · 云端」「figure · 77% · 云端」与本地「食物 · 54%」 |
+| 401 | 首个请求即整批失败：卡片「1 项失败 · API Key 无效或已过期」，不继续消耗额度 |
+| 失败重试 | 恢复模型后点「重试」：12 项全部成功、225.1 KB，批次转「已完成」 |
+| 429（首次） | 同一请求 2 秒后自动重试成功，3 项全部完成（mock 日志两笔同 body） |
+| 响应缺 choices | 2 项失败「云端返回无法解析」，批次标记失败、可重试 |
+| 慢请求 + 暂停 | 30 秒读超时后按退避等待，暂停在退避中被识别 → 卡片「已暂停」；继续后再取消 → 「已取消，未发送的缩略帧已丢弃」，两项回到待确认 |
+| 进程被杀 | 上传中 `am force-stop`，重启后批次「已暂停 · 应用重启，已暂停」，运行中条目回到队列 |
+| 通知 | 批次结束正常投递（通道 `batch_processing`） |
+| 数据库迁移 | 既有 v6 数据迁移到 v7 成功，无崩溃；待上传数、批次列表正常 |
+| 真机安装（vivo V2405A） | 升级安装后启动正常，15,515 项素材索引完成、本地识别恢复；纯本地模式下云端配置禁用，未创建任何批次、未上传内容 |
+
+## 5. 测试
+
+- `CloudPromptTest`（9 项）：白名单去重、纯 JSON / 代码围栏 / 散文提取、白名单过滤与低置信度丢弃、百分数归一、每名取最高且最多 5 个、非法 JSON 返回空、视频提示词。
+- `CloudEndpointTest`（5 项）：HTTPS 与本机 HTTP、拒绝远程 HTTP 与缺 scheme、忽略 query/fragment、只追加一次 `/chat/completions`、退避序列 2s/8s/30s。
+- `./gradlew :app:testDebugUnitTest`、`:app:lintDebug`、`:app:assembleDebug` 通过。
+
+## 6. 已知边界
+
+- 本地 mock 验证了协议与错误路径，但没有用真实供应商 Key 跑过；不同服务商的图片字段与返回格式差异（如 content 为对象）不在本阶段覆盖范围。
+- 云端返回空标签时条目记为成功但不写标签，素材仍留在候选集，可换模型后重试。
+- 视频只取两帧，快速剪辑或画面剧烈变化的视频可能漏标。
+- 「仅 Wi-Fi」与断网暂停依赖 `ConnectivityManager` 回调；模拟器上用慢请求与进程重启覆盖了主要路径，未单独模拟 Wi-Fi/移动网络切换。

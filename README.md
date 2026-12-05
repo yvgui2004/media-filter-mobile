@@ -3,7 +3,7 @@
 [![CI](https://github.com/yvgui2004/media-filter-mobile/actions/workflows/ci.yml/badge.svg)](https://github.com/yvgui2004/media-filter-mobile/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/yvgui2004/media-filter-mobile)](LICENSE)
 
-Android 端的「相册内容搜索 + 智能相册 + 找到就处理」。Sprint 0 技术验证已完成，v0.1 阶段 A（Room + 增量 MediaStore 同步 + 3 列图库首屏）、阶段 B（本地打标 worker）、阶段 C（搜索、筛选、智能相册）与阶段 D（批量压缩/转封装 + 持久化任务中心）已在真机或模拟器验收通过；0.1.1 补齐悬浮岛导航、全屏查看器、长按多选整理与重复图片相册；0.1.2 让悬浮岛真正浮在内容上，并加入长按拖动多选与 Q 弹切换；0.2.0 落地真实批量处理：预检、压缩、转封装、输出校验、暂停/继续/取消/重试、热暂停与任务持久化。阶段 E 的云端标签设置仍是界面演示，不上传任何数据。仓库主入口已切到图库，Sprint 0 的 spike harness 保留在 `app/src/main/java/com/yvgui/mediafilter/spike/` 供回归。
+Android 端的「相册内容搜索 + 智能相册 + 找到就处理」。Sprint 0 技术验证已完成，v0.1 阶段 A（Room + 增量 MediaStore 同步 + 3 列图库首屏）、阶段 B（本地打标 worker）、阶段 C（搜索、筛选、智能相册）与阶段 D（批量压缩/转封装 + 持久化任务中心）已在真机或模拟器验收通过；0.1.1 补齐悬浮岛导航、全屏查看器、长按多选整理与重复图片相册；0.1.2 让悬浮岛真正浮在内容上，并加入长按拖动多选与 Q 弹切换；0.2.0 落地真实批量处理：预检、压缩、转封装、输出校验、暂停/继续/取消/重试、热暂停与任务持久化。0.3.0 落地阶段 E：可选的云端打标，走 OpenAI 兼容的 Chat Completions 协议，逐批确认、只上传缩略帧，标签与本地结果合并进搜索和智能相册。仓库主入口已切到图库，Sprint 0 的 spike harness 保留在 `app/src/main/java/com/yvgui/mediafilter/spike/` 供回归。
 
 ## 界面
 
@@ -14,9 +14,10 @@ Android 端的「相册内容搜索 + 智能相册 + 找到就处理」。Sprint
 </p>
 <p align="center">
   <img src="docs/screenshots/cloud-settings.png" width="220" alt="云端设置">
+  <img src="docs/screenshots/cloud-task.png" width="220" alt="云端识别进度">
   <img src="docs/screenshots/task-center-dark.png" width="220" alt="任务中心（深色）">
   <br>
-  <sub>阶段 D 为真实批处理（任务中心与批量弹层截图来自 vivo V2405A 真机，1260 × 2800）；上传前确认与云端设置为阶段 E 界面演示，不发起任何上传。</sub>
+  <sub>阶段 D 为真实批处理（任务中心与批量弹层截图来自 vivo V2405A 真机，1260 × 2800）；上传前确认、云端设置与云端识别进度来自阶段 E 的实际运行。</sub>
 </p>
 
 ## 文档
@@ -28,6 +29,7 @@ Android 端的「相册内容搜索 + 智能相册 + 找到就处理」。Sprint
 - 阶段 C 实现与实测：[`docs/STAGE-C.md`](docs/STAGE-C.md)
 - 阶段 D 实现与实测：[`docs/STAGE-D.md`](docs/STAGE-D.md)
 - 阶段 E 设计稿：[`docs/STAGE-E-DESIGN.md`](docs/STAGE-E-DESIGN.md)
+- 阶段 E 实现与实测：[`docs/STAGE-E.md`](docs/STAGE-E.md)
 - 0.1.1 交互与整理：[`docs/FEATURES-0.1.1.md`](docs/FEATURES-0.1.1.md)
 - 0.1.2 悬浮岛浮层与拖动多选：[`docs/FEATURES-0.1.2.md`](docs/FEATURES-0.1.2.md)
 - Sprint 0 实测：[`docs/SPRINT0.md`](docs/SPRINT0.md)
@@ -75,7 +77,7 @@ adb install -r --abi x86 app-release.apk
 | **0.1.1：悬浮岛 / 查看器 / 多选整理 / 重复图片** | ✅ 整页 Pager + 连续平移指示；SaveableStateHolder 保留一级页面状态；图片缩放与视频播放查看器；长按多选、手动相册（schema v4）、信息面板、系统删除确认；pHash 重复分组（≤8 汉明、≥3 张、±3% 长宽比）真机 120 组 / 562 张；迁移保留 15,511 素材；32 项单测与 lint 通过 |
 | **0.1.2：悬浮岛浮层 / Q 弹切换 / 拖动多选** | ✅ 岛与选择条改为内容之上的浮层，照片从岛两侧与下方滚过；148dp 底部滚动余量；两浮层统一 312×70dp 胶囊（35dp 圆角）；弹簧缩放+滑入的进出场；长按后拖动多选/反选、72dp 边缘自动滚动，覆盖图库/搜索/筛选相册/手动相册/重复图片；普通滑动仍滚动；真机验证拖动、反选、跨屏自动滚动；lint 与 32 项单测通过；后续补充无文字下划线悬浮岛、图片/视频默认相册、重复图片快捷删除（保留每组最高清一张）；再加主页日期滚动条、所有媒体页日期分组与拍摄/添加/修改/大小排序（Room v5 存 date_added_ms），并把左右滑的 Pager 重组与邻页组合开销消掉；多选条改为纯图标五等分、左右对称，拖动日期滚动条时导航岛按同款进出场动画收起，避免遮住底部日期；智能相册页补上系统导航条 inset；多选条改为「打开方式·相册·信息·删除·分享」纯图标五等分，前四个按钮以自身为原点吸出二级岛、选择后吸回；二级岛打开方式面板改为固定高度骨架 + 淡入、信息标签展开动画，淡入与缩放分离，消除点开闪烁 |
 | **阶段 D：批量处理 + 任务中心（0.2.0）** | ✅ 批量压缩 1080p/720p/480p（Media3 H.264/AAC）、图片压缩（长边 1920/1280/854）、FFmpeg `-c copy` 转封装；预检拒绝无解码器/不可转封装文件、缺音轨提示、1.2× 空间门槛；输出校验（缺轨/不可读删除，时长偏差保留）；任务持久化（Room v6）、暂停/继续/取消/重试/移除、热暂停与自动恢复、结束通知；模拟器实测 2:00 1080p → 720p 省 166.9 MB；vivo V2405A 真机回归 5 分钟 1080p → 720p（省 77.1 MB）、HEVC/PCM/FFV1 转封装预检、HEIC → JPEG、热暂停、取消清理与进程被杀恢复；15 项路由与校验单测 |
-| **阶段 E：云端设置（仅界面）** | ✅ 云端设置（模式、端点、模型、掩码 Key、测试连接、自定义标签）、上传前确认；演示数据不落库、不发请求 |
+| **阶段 E：云端打标（0.3.0）** | ✅ OpenAI 兼容 Chat Completions；纯本地/混合/全云端三种模式；Keystore（AES-256-GCM）加密 Key 与末四位掩码、测试连接；自定义标签（最多 10 个）；Room v7 批次与明细持久化；单 worker 逐项上传，暂停/继续/取消/重试、2s/8s/30s 退避、重启恢复；只发缩略帧（长边 768px JPEG，视频 30%/70% 两帧），每批 ≤ 20 项且逐批确认；云端标签与本地标签合并进搜索和智能相册；完成通知；模拟器实测 401、429 重试、响应缺失、慢请求暂停/取消、进程被杀恢复，14 项单测通过 |
 | MediaStore 索引 | ✅ 真机（15,065 图 / 447 视频，26 ms） |
 | 平台抽帧 | ✅ 真机（50/50 帧） |
 | EfficientDet-Lite0 检测 | ✅ 真机（28.7 ms/张，8 类映射已验证） |
@@ -94,7 +96,7 @@ Kotlin 2.0 · Jetpack Compose · Room 2.6 · Coil 2.7 · Media3 Transformer · M
 
 ## 隐私
 
-App 当前没有声明 `INTERNET` 权限，索引、识别、搜索与筛选全部在本机完成；云端识别只有界面演示，没有上传逻辑。详见 [`PRIVACY.md`](PRIVACY.md)。
+App 默认以纯本地模式运行，索引、识别、搜索与筛选全部在本机完成，不联网。云端识别是可选项：开启「混合 / 全云端」并逐批确认后，才会向你配置的端点发送缩略帧（不发送原图、位置与文件名）。详见 [`PRIVACY.md`](PRIVACY.md)。
 
 ## 许可
 

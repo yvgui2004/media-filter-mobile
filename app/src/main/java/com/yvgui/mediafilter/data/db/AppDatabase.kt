@@ -6,6 +6,9 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.yvgui.mediafilter.data.cloud.CloudBatchEntity
+import com.yvgui.mediafilter.data.cloud.CloudBatchItemEntity
+import com.yvgui.mediafilter.data.cloud.CloudDao
 import com.yvgui.mediafilter.data.process.ProcessDao
 import com.yvgui.mediafilter.data.process.ProcessItemEntity
 import com.yvgui.mediafilter.data.process.ProcessTaskEntity
@@ -22,8 +25,10 @@ import com.yvgui.mediafilter.data.process.ProcessTaskEntity
         AssetHashEntity::class,
         ProcessTaskEntity::class,
         ProcessItemEntity::class,
+        CloudBatchEntity::class,
+        CloudBatchItemEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -41,6 +46,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun assetHashDao(): AssetHashDao
 
     abstract fun processDao(): ProcessDao
+
+    abstract fun cloudDao(): CloudDao
 
     companion object {
         @Volatile
@@ -191,13 +198,67 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cloud_batch` (
+                      `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                      `mode` INTEGER NOT NULL,
+                      `status` INTEGER NOT NULL,
+                      `created_at_ms` INTEGER NOT NULL,
+                      `confirmed_at_ms` INTEGER,
+                      `finished_at_ms` INTEGER,
+                      `item_count` INTEGER NOT NULL,
+                      `uploaded_items` INTEGER NOT NULL,
+                      `failed_items` INTEGER NOT NULL,
+                      `bytes_sent` INTEGER NOT NULL,
+                      `last_error` TEXT
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_cloud_batch_status` " +
+                        "ON `cloud_batch` (`status`)",
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cloud_batch_item` (
+                      `batch_id` INTEGER NOT NULL,
+                      `asset_id` INTEGER NOT NULL,
+                      `state` INTEGER NOT NULL,
+                      `attempts` INTEGER NOT NULL,
+                      `last_error` TEXT,
+                      `tag_count` INTEGER NOT NULL,
+                      `updated_at_ms` INTEGER NOT NULL,
+                      PRIMARY KEY(`batch_id`, `asset_id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_cloud_batch_item_batch_id` " +
+                        "ON `cloud_batch_item` (`batch_id`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_cloud_batch_item_batch_id_state` " +
+                        "ON `cloud_batch_item` (`batch_id`, `state`)",
+                )
+            }
+        }
+
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext,
                 AppDatabase::class.java,
                 "media_filter.db",
             )
-                .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(
+                    MIGRATION_2_3,
+                    MIGRATION_3_4,
+                    MIGRATION_4_5,
+                    MIGRATION_5_6,
+                    MIGRATION_6_7,
+                )
                 .fallbackToDestructiveMigration()
                 .build()
                 .also { instance = it }

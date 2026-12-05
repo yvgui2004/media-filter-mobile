@@ -19,6 +19,7 @@ import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -33,38 +34,31 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-
-private data class PreviewTile(
-    val label: String,
-    val icon: ImageVector,
-    val start: Color,
-    val end: Color,
-)
-
-private val demoPreviews = listOf(
-    PreviewTile("IMG_2041", Icons.Outlined.PhotoLibrary, Color(0xFF4E8B77), Color(0xFF123D32)),
-    PreviewTile("IMG_2043", Icons.Outlined.Movie, Color(0xFFD8C8AC), Color(0xFF96784F)),
-    PreviewTile("IMG_2047", Icons.Outlined.PhotoLibrary, Color(0xFFC98F72), Color(0xFF7E4C38)),
-    PreviewTile("IMG_2050", Icons.Outlined.PhotoLibrary, Color(0xFF8FA39D), Color(0xFF43564F)),
-)
+import coil.compose.SubcomposeAsyncImage
+import com.yvgui.mediafilter.data.db.MediaAssetEntity
+import com.yvgui.mediafilter.domain.model.MediaType
+import java.util.Locale
 
 /**
- * Stage E per-batch upload confirmation, UI only. The four tiles are
- * placeholders; the count and size match the copy in the design doc.
+ * Per-batch confirmation with real thumbnails. [assets] is the exact snapshot the
+ * user is approving; confirming uploads those asset IDs only.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UploadConfirmSheet(
-    itemCount: Int,
+    assets: List<MediaAssetEntity>,
     onDismiss: () -> Unit,
     onLocalOnly: () -> Unit,
-    onConfirm: () -> Unit,
+    onConfirm: (List<Long>) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val videoCount = assets.count { it.mediaType == MediaType.VIDEO.value }
+    val frames = assets.size + videoCount
+    val previews = assets.take(4)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -92,7 +86,7 @@ fun UploadConfirmSheet(
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 ) {
                     Text(
-                        text = "本批 $itemCount 项",
+                        text = "本批 ${assets.size} 项",
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     )
@@ -107,20 +101,31 @@ fun UploadConfirmSheet(
 
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                demoPreviews.forEach { tile ->
-                    PreviewThumb(tile, modifier = Modifier.weight(1f))
+                previews.forEach { asset ->
+                    PreviewThumb(asset, modifier = Modifier.weight(1f))
+                }
+                repeat(4 - previews.size) {
+                    Spacer(
+                        Modifier
+                            .weight(1f)
+                            .height(92.dp),
+                    )
                 }
             }
 
             Spacer(Modifier.height(14.dp))
             Text(
-                text = "$itemCount 张缩略帧 · 约 2.4 MB",
+                text = "$frames 张缩略帧 · 约 ${estimateText(frames)}",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = "长边 768 px · JPEG · 仅用于生成标签",
+                text = if (videoCount > 0) {
+                    "长边 768 px · JPEG · 视频取 30% / 70% 两帧"
+                } else {
+                    "长边 768 px · JPEG · 仅用于生成标签"
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -142,7 +147,7 @@ fun UploadConfirmSheet(
                     )
                     Spacer(Modifier.size(8.dp))
                     Text(
-                        text = "原图、位置与文件名不会上传；缩略帧在任务结束后按缓存策略删除。",
+                        text = "原图、位置与文件名不会上传；缩略帧只在内存中生成并发送，不写入磁盘。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -159,12 +164,12 @@ fun UploadConfirmSheet(
                     Text("仅本地识别")
                 }
                 Button(
-                    onClick = onConfirm,
+                    onClick = { onConfirm(assets.map { it.id }) },
                     modifier = Modifier.weight(1.2f).height(50.dp),
                     shape = RoundedCornerShape(16.dp),
                 ) {
                     Text(
-                        text = "确认上传 $itemCount 项",
+                        text = "确认上传 ${assets.size} 项",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -182,25 +187,64 @@ fun UploadConfirmSheet(
 }
 
 @Composable
-private fun PreviewThumb(tile: PreviewTile, modifier: Modifier = Modifier) {
+private fun PreviewThumb(asset: MediaAssetEntity, modifier: Modifier = Modifier) {
+    val video = asset.mediaType == MediaType.VIDEO.value
     Box(
         modifier = modifier
             .height(92.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(Brush.linearGradient(listOf(tile.start, tile.end))),
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
     ) {
-        Icon(
-            tile.icon,
+        SubcomposeAsyncImage(
+            model = asset.uri,
             contentDescription = null,
-            tint = Color.White.copy(alpha = 0.72f),
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+            loading = {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                    )
+                }
+            },
+            error = {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        if (video) Icons.Outlined.Movie else Icons.Outlined.PhotoLibrary,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+            },
+        )
+        if (video) {
+            Icon(
+                Icons.Outlined.Movie,
+                contentDescription = "视频",
+                tint = Color.White.copy(alpha = 0.9f),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(16.dp),
+            )
+        }
+        Box(
             modifier = Modifier
-                .align(Alignment.Center)
-                .size(26.dp),
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .height(36.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.58f)),
+                    ),
+                ),
         )
         Text(
-            text = tile.label,
+            text = asset.displayName,
             style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.9f),
+            color = Color.White,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
@@ -208,4 +252,15 @@ private fun PreviewThumb(tile: PreviewTile, modifier: Modifier = Modifier) {
                 .padding(start = 8.dp, bottom = 6.dp, end = 6.dp),
         )
     }
+}
+
+private fun estimateText(frames: Int): String {
+    val low = frames * 50_000L
+    val high = frames * 80_000L
+    fun format(bytes: Long): String = if (bytes >= 1_000_000) {
+        String.format(Locale.ROOT, "%.1f MB", bytes / 1_000_000.0)
+    } else {
+        "${(bytes + 999) / 1_000} KB"
+    }
+    return "${format(low)}–${format(high)}"
 }
