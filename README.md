@@ -48,16 +48,18 @@ JAVA_HOME=C:/src/jdk17 ./gradlew :app:assembleDebug
 
 ## 安装
 
+最新 APK 见 [Releases](https://github.com/yvgui2004/media-filter-mobile/releases/latest)。Release 包用本机证书签名；模拟器（x86）安装时加 `--abi x86`。
+
 真机（arm64）：
 
 ```bash
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app-release.apk
 ```
 
 MuMu 等 x86 模拟器需要强制 32 位 ABI，因为 MediaPipe 0.10.14 没有 x86_64 原生库：
 
 ```bash
-adb install -r --abi x86 app/build/outputs/apk/debug/app-debug.apk
+adb install -r --abi x86 app-release.apk
 ```
 
 启动后授权相册，即可看到按日分组的图库首屏。需要回归 Sprint 0 验证项时，临时把 `MainActivity` 的内容切到 `SpikeApp()`；当前主入口是 `MediaFilterApp()`。

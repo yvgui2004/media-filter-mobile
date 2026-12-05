@@ -17,6 +17,18 @@ android {
         versionName = "0.2.0"
     }
 
+    signingConfigs {
+        val releaseStoreFile = providers.gradleProperty("MEDIAFILTER_RELEASE_STORE_FILE").orNull
+        if (releaseStoreFile != null) {
+            create("release") {
+                storeFile = file(releaseStoreFile)
+                storePassword = providers.gradleProperty("MEDIAFILTER_RELEASE_STORE_PASSWORD").orNull
+                keyAlias = providers.gradleProperty("MEDIAFILTER_RELEASE_KEY_ALIAS").orNull
+                keyPassword = providers.gradleProperty("MEDIAFILTER_RELEASE_KEY_PASSWORD").orNull
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -24,6 +36,8 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            // 发布签名只从本机 Gradle 属性读取；未配置时输出未签名包。
+            signingConfigs.findByName("release")?.let { signingConfig = it }
         }
     }
 
