@@ -141,7 +141,9 @@ fun TaskCenterRoute(
     onGoGallery: () -> Unit,
     onDeleteAssets: (List<MediaAsset>) -> Unit,
     onShowLocalFailures: () -> Unit,
-    onOpenViewer: (List<MediaAsset>, Int) -> Unit,
+    initialFailureBatchId: Long? = null,
+    onOpenFailureViewer: (Long, List<MediaAsset>, Int) -> Unit,
+    onFailureSheetClosed: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -166,7 +168,7 @@ fun TaskCenterRoute(
     var loadingCandidates by remember { mutableStateOf(false) }
     var candidateRequest by remember { mutableStateOf(0) }
     var resultTaskId by remember { mutableStateOf<Long?>(null) }
-    var failureBatchId by remember { mutableStateOf<Long?>(null) }
+    var failureBatchId by remember(initialFailureBatchId) { mutableStateOf(initialFailureBatchId) }
 
     val activeTasks = tasks.filter { ProcessState.fromValue(it.state).isActive }
     val finishedTasks = tasks.filter { ProcessState.fromValue(it.state).isFinished }
@@ -468,10 +470,13 @@ fun TaskCenterRoute(
             onRetry = { assetId -> cloud.retryFailedItem(batchId, assetId) },
             onDelete = { asset -> onDeleteAssets(listOf(asset.toDomain())) },
             onOpen = { assets, index ->
+                onOpenFailureViewer(batchId, assets.map { it.toDomain() }, index)
                 failureBatchId = null
-                onOpenViewer(assets.map { it.toDomain() }, index)
             },
-            onDismiss = { failureBatchId = null },
+            onDismiss = {
+                failureBatchId = null
+                onFailureSheetClosed()
+            },
         )
     }
 }

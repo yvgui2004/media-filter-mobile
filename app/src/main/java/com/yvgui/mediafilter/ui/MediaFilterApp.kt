@@ -112,6 +112,8 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
     var pendingDelete by remember { mutableStateOf<List<MediaAsset>>(emptyList()) }
     var batchOpen by remember { mutableStateOf(false) }
     var showLocalFailures by remember { mutableStateOf(false) }
+    var restoreLocalFailuresAfterViewer by remember { mutableStateOf(false) }
+    var restoreCloudFailureBatchId by remember { mutableStateOf<Long?>(null) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -156,6 +158,14 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
         if (assets.isEmpty()) return
         selection.clear()
         viewer = ViewerRequest(assets, index)
+    }
+
+    fun closeViewer() {
+        viewer = null
+        if (restoreLocalFailuresAfterViewer) {
+            restoreLocalFailuresAfterViewer = false
+            showLocalFailures = true
+        }
     }
 
     fun shareAssets(assets: List<MediaAsset>) {
@@ -241,7 +251,7 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
     BackHandler(enabled = overlay != null) {
         if (selection.isActive) selection.clear() else overlay = null
     }
-    BackHandler(enabled = viewer != null) { viewer = null }
+    BackHandler(enabled = viewer != null) { closeViewer() }
     BackHandler(enabled = panel != null) { panel = null }
     BackHandler(enabled = batchOpen) { batchOpen = false }
     BackHandler(enabled = selection.isActive) { selection.clear() }
@@ -268,7 +278,7 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                 when {
                     viewer != null -> MediaViewerScreen(
                         request = viewer!!,
-                        onClose = { viewer = null },
+                        onClose = { closeViewer() },
                         onShare = { shareAssets(listOf(it)) },
                     )
 
@@ -375,7 +385,12 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                                     },
                                     onDeleteAssets = { assets -> deleteAssets(assets) },
                                     onShowLocalFailures = { showLocalFailures = true },
-                                    onOpenViewer = ::openViewer,
+                                    initialFailureBatchId = restoreCloudFailureBatchId,
+                                    onOpenFailureViewer = { batchId, assets, index ->
+                                        restoreCloudFailureBatchId = batchId
+                                        openViewer(assets, index)
+                                    },
+                                    onFailureSheetClosed = { restoreCloudFailureBatchId = null },
                                 )
                             }
                         }
@@ -500,6 +515,7 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
             onDelete = { asset -> deleteAssets(listOf(asset.toDomain())) },
             onOpen = { assets, index ->
                 showLocalFailures = false
+                restoreLocalFailuresAfterViewer = true
                 openViewer(assets.map { it.toDomain() }, index)
             },
             onDismiss = { showLocalFailures = false },
