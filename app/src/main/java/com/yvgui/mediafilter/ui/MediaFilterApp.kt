@@ -243,6 +243,9 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
             )
             if (result == SnackbarResult.ActionPerformed) {
                 if (viewer != null) closeViewer()
+                // Batch processing can start from an album or search overlay; leave it
+                // first so the task page is actually visible.
+                overlay = null
                 pagerState.animateScrollToPage(2)
             }
         }
@@ -439,7 +442,10 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                             stateHolder.SaveableStateProvider(key) {
                                 when (current) {
                                     Overlay.Search -> SearchRoute(
-                                        onBack = { overlay = null },
+                                        onBack = {
+                                            selection.clear()
+                                            overlay = null
+                                        },
                                         onSaved = { saved ->
                                             overlay = Overlay.SavedFilter(
                                                 AlbumDestination(saved.name, saved.filter, saved.id),
@@ -453,19 +459,28 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                                         destination = current.destination,
                                         notice = albumNotice,
                                         onNoticeShown = { albumNotice = null },
-                                        onBack = { overlay = null },
+                                        onBack = {
+                                            selection.clear()
+                                            overlay = null
+                                        },
                                         selection = selection,
                                         onOpenViewer = ::openViewer,
                                     )
                                     is Overlay.Manual -> ManualAlbumDetailRoute(
                                         albumId = current.albumId,
                                         fallbackTitle = current.title,
-                                        onBack = { overlay = null },
+                                        onBack = {
+                                            selection.clear()
+                                            overlay = null
+                                        },
                                         selection = selection,
                                         onOpenViewer = ::openViewer,
                                     )
                                     Overlay.Duplicates -> DuplicateAlbumRoute(
-                                        onBack = { overlay = null },
+                                        onBack = {
+                                            selection.clear()
+                                            overlay = null
+                                        },
                                         selection = selection,
                                         onOpenViewer = ::openViewer,
                                         onDelete = { assets -> deleteAssets(assets) },
@@ -545,12 +560,14 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                     }
                 }
 
-                if (overlay == null) {
+                if (viewer == null) {
                     FloatingBarsHost(
                         modifier = Modifier
                             .fillMaxWidth()
                             .align(Alignment.BottomCenter),
-                        islandVisible = viewer == null,
+                        // The tab island belongs to the three root pages; album and search
+                        // overlays only show the multi-select bar after a long press.
+                        islandVisible = overlay == null,
                         selection = selection,
                         pagerState = pagerState,
                         hazeState = hazeState,
@@ -592,7 +609,7 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                         onShare = { shareAssets(selection.selected) },
                     )
                 }
-                if (viewer == null && overlay == null) {
+                if (viewer == null) {
                     SelectionIslandOverlay(
                         panel = panel,
                         albums = manualAlbums,
