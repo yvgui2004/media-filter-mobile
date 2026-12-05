@@ -16,6 +16,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -130,6 +132,8 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
 
     var overlay by remember { mutableStateOf<Overlay?>(null) }
     var viewer by remember { mutableStateOf<ViewerRequest?>(null) }
+    // Kept after `viewer` clears so the close transition still has content to animate out.
+    var lastViewer by remember { mutableStateOf<ViewerRequest?>(null) }
     var albumNotice by remember { mutableStateOf<String?>(null) }
     var createAlbumOpen by remember { mutableStateOf(false) }
     var panel by remember { mutableStateOf<SelectionPanelState?>(null) }
@@ -201,7 +205,9 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
     fun openViewer(assets: List<MediaAsset>, index: Int) {
         if (assets.isEmpty()) return
         selection.clear()
-        viewer = ViewerRequest(assets, index)
+        val request = ViewerRequest(assets, index)
+        lastViewer = request
+        viewer = request
     }
 
     fun closeViewer() {
@@ -579,12 +585,26 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                         onDismiss = { cloudFailureBatchId = null },
                     )
                 }
-                if (viewer != null) {
-                    MediaViewerScreen(
-                        request = viewer!!,
-                        onClose = { closeViewer() },
-                        onShare = { shareAssets(listOf(it)) },
-                    )
+                AnimatedVisibility(
+                    visible = viewer != null,
+                    enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                        scaleIn(
+                            initialScale = 0.94f,
+                            animationSpec = tween(220, easing = FastOutSlowInEasing),
+                        ),
+                    exit = fadeOut(tween(160, easing = FastOutLinearInEasing)) +
+                        scaleOut(
+                            targetScale = 0.96f,
+                            animationSpec = tween(160, easing = FastOutLinearInEasing),
+                        ),
+                ) {
+                    lastViewer?.let { request ->
+                        MediaViewerScreen(
+                            request = request,
+                            onClose = { closeViewer() },
+                            onShare = { shareAssets(listOf(it)) },
+                        )
+                    }
                 }
             }
         }
