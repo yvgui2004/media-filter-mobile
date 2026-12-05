@@ -108,7 +108,7 @@ fun GalleryRoute(
     }
 
     LaunchedEffect(hasPermission) {
-        if (hasPermission) viewModel.startSync()
+        if (hasPermission) viewModel.startInitialSync()
     }
 
     if (!hasPermission) {

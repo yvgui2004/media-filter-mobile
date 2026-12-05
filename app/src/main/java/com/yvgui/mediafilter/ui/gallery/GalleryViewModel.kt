@@ -1,11 +1,6 @@
 package com.yvgui.mediafilter.ui.gallery
 
 import android.app.Application
-import android.database.ContentObserver
-import android.net.Uri
-import android.os.Handler
-import android.os.Looper
-import android.provider.MediaStore
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -15,7 +10,6 @@ import com.yvgui.mediafilter.domain.model.MediaAsset
 import com.yvgui.mediafilter.domain.tag.TaggingState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -29,7 +23,6 @@ import kotlinx.coroutines.launch
 class GalleryViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = MediaRepository(application)
-    private val resolver = application.contentResolver
     private val app = application as MediaFilterApplication
     private val taggingManager = app.taggingManager
     private val hashManager = app.hashManager
@@ -40,13 +33,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     private val _error = MutableStateFlow<String?>(null)
 
     private var syncJob: Job? = null
-    private var debounceJob: Job? = null
-
-    private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-        override fun onChange(selfChange: Boolean, uri: Uri?) {
-            scheduleSync()
-        }
-    }
+    private var initialSyncStarted = false
 
     private data class GalleryContent(
         val assets: List<MediaAsset>,
@@ -78,19 +65,14 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             initialValue = GalleryUiState(),
         )
 
-    init {
-        runCatching {
-            resolver.registerContentObserver(
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                true,
-                observer,
-            )
-            resolver.registerContentObserver(
-                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                true,
-                observer,
-            )
-        }.onFailure { Log.w(TAG, "Unable to observe MediaStore", it) }
+    /**
+     * Syncs the first time the home page opens in this app session. Returning to the home
+     * page afterwards does not refresh; only the pull-to-refresh gesture does.
+     */
+    fun startInitialSync() {
+        if (initialSyncStarted) return
+        initialSyncStarted = true
+        startSync()
     }
 
     fun startSync() {
@@ -139,21 +121,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     fun retryTagging() = taggingManager.retryFailed()
 
-    private fun scheduleSync() {
-        debounceJob?.cancel()
-        debounceJob = viewModelScope.launch {
-            delay(DEBOUNCE_MS)
-            startSync()
-        }
-    }
-
-    override fun onCleared() {
-        runCatching { resolver.unregisterContentObserver(observer) }
-        super.onCleared()
-    }
-
     private companion object {
         const val TAG = "GalleryViewModel"
-        const val DEBOUNCE_MS = 1_500L
     }
 }
