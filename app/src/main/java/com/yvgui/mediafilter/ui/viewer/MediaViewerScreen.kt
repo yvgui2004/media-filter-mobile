@@ -261,7 +261,10 @@ fun MediaViewerScreen(
     }
 
     fun runAction(action: ViewerAction) {
-        val asset = current ?: return
+        // Resolve at click time: the island can keep an older closure (a function
+        // reference compares equal across recompositions), so `current` captured
+        // during composition may still point at the page the viewer opened with.
+        val asset = request.assets.getOrNull(pagerState.currentPage) ?: return
         when (action) {
             ViewerAction.SHARE -> onShare(asset)
             ViewerAction.OPEN_WITH -> onOpenWith(asset)
@@ -270,7 +273,9 @@ fun MediaViewerScreen(
     }
 
     BackHandler(enabled = settingsOpen) { settingsOpen = false }
-    BackHandler(enabled = !settingsOpen && !panelOpen) { onClose(current) }
+    BackHandler(enabled = !settingsOpen && !panelOpen) {
+        onClose(request.assets.getOrNull(pagerState.currentPage))
+    }
 
     Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(
