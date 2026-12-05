@@ -55,6 +55,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yvgui.mediafilter.MediaFilterApplication
 import com.yvgui.mediafilter.domain.model.MediaAsset
+import com.yvgui.mediafilter.domain.model.MediaType
 import com.yvgui.mediafilter.ui.albums.AlbumDestination
 import com.yvgui.mediafilter.ui.albums.AlbumDetailRoute
 import com.yvgui.mediafilter.ui.albums.DuplicateAlbumRoute
@@ -75,7 +76,6 @@ import com.yvgui.mediafilter.data.repository.MediaActionsRepository
 import com.yvgui.mediafilter.ui.gallery.GalleryRoute
 import com.yvgui.mediafilter.ui.search.SearchRoute
 import com.yvgui.mediafilter.ui.settings.CloudSettingsRoute
-import com.yvgui.mediafilter.ui.tasks.BatchActionSheet
 import com.yvgui.mediafilter.ui.tasks.CloudFailureSheet
 import com.yvgui.mediafilter.ui.tasks.LocalFailureSheet
 import com.yvgui.mediafilter.ui.tasks.TaskCenterRoute
@@ -112,7 +112,6 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
     var createAlbumOpen by remember { mutableStateOf(false) }
     var panel by remember { mutableStateOf<SelectionPanelState?>(null) }
     var pendingDelete by remember { mutableStateOf<List<MediaAsset>>(emptyList()) }
-    var batchOpen by remember { mutableStateOf(false) }
     var showLocalFailures by remember { mutableStateOf(false) }
     var cloudFailureBatchId by remember { mutableStateOf<Long?>(null) }
 
@@ -195,6 +194,21 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
         }
     }
 
+    fun openWithDefault(assets: List<MediaAsset>) {
+        val asset = assets.firstOrNull() ?: return
+        val fallback = if (asset.type == MediaType.VIDEO) "video/*" else "image/*"
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(Uri.parse(asset.uri), asset.mimeType.ifBlank { fallback })
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching {
+            // Let the system pick its default handler; without one it shows its own chooser.
+            context.startActivity(intent)
+        }.onFailure {
+            scope.launch { snackbarHostState.showSnackbar("没有可以打开这类文件的应用") }
+        }
+    }
+
     fun deleteAssets(assets: List<MediaAsset>) {
         if (assets.isEmpty()) return
         val uris = assets.map { Uri.parse(it.uri) }
@@ -254,7 +268,6 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
     }
     BackHandler(enabled = viewer != null) { closeViewer() }
     BackHandler(enabled = panel != null) { panel = null }
-    BackHandler(enabled = batchOpen) { batchOpen = false }
     BackHandler(enabled = selection.isActive) { selection.clear() }
 
     // Leaving selection (back or deselecting the last tile) also drops any open panel.
@@ -399,26 +412,26 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                         onSelect = { index ->
                             scope.launch { pagerState.animateScrollToPage(index) }
                         },
-                        onBatch = { batchOpen = true },
-                        onOpenWith = {
+                        onBatch = {
                             panel = SelectionPanelState(
-                                type = SelectionPanelType.OPEN_WITH,
-                                sourceIndex = 1,
-                                asset = selection.selected.firstOrNull(),
+                                type = SelectionPanelType.COMPRESS,
+                                sourceIndex = 0,
                                 count = selection.count,
+                                assets = selection.selected.toList(),
                             )
                         },
+                        onOpenDefault = { openWithDefault(selection.selected) },
                         onAddToAlbum = {
                             panel = SelectionPanelState(
                                 type = SelectionPanelType.ALBUM,
-                                sourceIndex = 2,
+                                sourceIndex = 1,
                                 count = selection.count,
                             )
                         },
                         onInfo = {
                             panel = SelectionPanelState(
                                 type = SelectionPanelType.INFO,
-                                sourceIndex = 3,
+                                sourceIndex = 2,
                                 asset = selection.selected.firstOrNull(),
                                 count = 1,
                             )
@@ -426,7 +439,7 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                         onDelete = {
                             panel = SelectionPanelState(
                                 type = SelectionPanelType.DELETE,
-                                sourceIndex = 4,
+                                sourceIndex = 3,
                                 count = selection.count,
                             )
                         },
@@ -435,11 +448,25 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                     SelectionIslandOverlay(
                         panel = panel,
                         albums = manualAlbums,
+                        processingManager = processingManager,
                         onDismissPanel = { panel = null },
-                        onLaunchApp = { intent ->
-                            runCatching { context.startActivity(intent) }.onFailure {
-                                scope.launch {
-                                    snackbarHostState.showSnackbar("无法用该应用打开")
+                        onEnqueued = { _, accepted, rejected ->
+                            selection.clear()
+                            ensureNotificationPermission()
+                            scope.launch {
+                                val message = if (rejected > 0) {
+                                    "已加入 $accepted 项，跳过 $rejected 项"
+                                } else {
+                                    "已加入任务：$accepted 项"
+                                }
+                                val result = snackbarHostState.showSnackbar(
+                                    message = message,
+                                    actionLabel = "查看",
+                                    withDismissAction = false,
+                                    duration = SnackbarDuration.Long,
+                                )
+                                if (result == SnackbarResult.ActionPerformed) {
+                                    pagerState.animateScrollToPage(2)
                                 }
                             }
                         },
@@ -500,34 +527,6 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
             }
         }
     }
-    if (batchOpen) {
-        BatchActionSheet(
-            assets = selection.selected,
-            manager = processingManager,
-            onDismiss = { batchOpen = false },
-            onEnqueued = { _, accepted, rejected ->
-                batchOpen = false
-                selection.clear()
-                ensureNotificationPermission()
-                scope.launch {
-                    val message = if (rejected > 0) {
-                        "已加入 $accepted 项，跳过 $rejected 项"
-                    } else {
-                        "已加入任务：$accepted 项"
-                    }
-                    val result = snackbarHostState.showSnackbar(
-                        message = message,
-                        actionLabel = "查看",
-                        withDismissAction = false,
-                        duration = SnackbarDuration.Long,
-                    )
-                    if (result == SnackbarResult.ActionPerformed) {
-                        pagerState.animateScrollToPage(2)
-                    }
-                }
-            },
-        )
-    }
     if (createAlbumOpen) {
         CreateAlbumDialog(
             onDismiss = { createAlbumOpen = false },
@@ -565,7 +564,7 @@ private fun FloatingBarsHost(
     pagerState: PagerState,
     onSelect: (Int) -> Unit,
     onBatch: () -> Unit,
-    onOpenWith: () -> Unit,
+    onOpenDefault: () -> Unit,
     onAddToAlbum: () -> Unit,
     onInfo: () -> Unit,
     onDelete: () -> Unit,
@@ -595,7 +594,7 @@ private fun FloatingBarsHost(
                 SelectionBar(
                     count = selection.count,
                     onBatch = onBatch,
-                    onOpenWith = onOpenWith,
+                    onOpenDefault = onOpenDefault,
                     onAddToAlbum = onAddToAlbum,
                     onInfo = onInfo,
                     onDelete = onDelete,

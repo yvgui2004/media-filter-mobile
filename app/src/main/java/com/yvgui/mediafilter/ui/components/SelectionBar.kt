@@ -9,11 +9,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LibraryAdd
-import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -34,17 +34,18 @@ internal const val SelectionBarSlots = 6
 
 /**
  * Multi-select bar. Icon-only and symmetric, six equal cells:
- * batch process · open with · add to album · info · delete · share. Exiting selection is
+ * batch process · add to album · info · delete · open default · share. Exiting selection is
  * done with the system back gesture or by deselecting the last item.
  *
- * Batch processing opens a parameter sheet; the next four actions open the secondary
- * island; share goes straight to the system share sheet.
+ * The first four actions open the secondary island; open-default hands the file to the
+ * system's default handler (its own chooser when no default is set); share goes straight
+ * to the system share sheet.
  */
 @Composable
 fun SelectionBar(
     count: Int,
     onBatch: () -> Unit,
-    onOpenWith: () -> Unit,
+    onOpenDefault: () -> Unit,
     onAddToAlbum: () -> Unit,
     onInfo: () -> Unit,
     onDelete: () -> Unit,
@@ -66,12 +67,6 @@ fun SelectionBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BarAction(Icons.Outlined.Compress, "批量处理", onClick = onBatch)
-            BarAction(
-                icon = Icons.Outlined.OpenInNew,
-                label = "用其他应用打开",
-                onClick = onOpenWith,
-                enabled = count == 1,
-            )
             BarAction(Icons.Outlined.LibraryAdd, "添加到相册", onClick = onAddToAlbum)
             BarAction(
                 Icons.Outlined.Info,
@@ -84,6 +79,12 @@ fun SelectionBar(
                 "删除",
                 onClick = onDelete,
                 tint = MaterialTheme.colorScheme.error,
+            )
+            BarAction(
+                icon = Icons.AutoMirrored.Outlined.OpenInNew,
+                label = "用默认应用打开",
+                onClick = onOpenDefault,
+                enabled = count == 1,
             )
             BarAction(Icons.Outlined.Share, "分享", onClick = onShare)
         }

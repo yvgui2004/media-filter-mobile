@@ -7,7 +7,6 @@ import android.os.PowerManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -1268,83 +1267,87 @@ private fun FailureSheet(
     val listState = rememberLazyListState()
     // Kept in the normal composition (not a modal dialog) so it stays exactly as-is
     // under the full-screen viewer and reappears unchanged when the viewer closes.
+    // The dismiss area is a sibling above the panel rather than a layer behind it, so a
+    // tap on the panel (even on a disabled control) can never fall through and close it.
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.32f))
-            .pointerInput(Unit) {
-                detectTapGestures(onTap = { onDismiss() })
-            },
+            .background(Color.Black.copy(alpha = 0.32f)),
     ) {
-        Surface(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                ),
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-        ) {
-            Column(
+        Column(modifier = Modifier.fillMaxSize()) {
+            Box(
                 modifier = Modifier
+                    .weight(1f)
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
+                    .pointerInput(Unit) {
+                        detectTapGestures(onTap = { onDismiss() })
+                    },
+            )
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
             ) {
-                Box(
+                Column(
                     modifier = Modifier
-                        .padding(top = 10.dp, bottom = 14.dp)
-                        .align(Alignment.CenterHorizontally)
-                        .size(32.dp, 4.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)),
-                )
-                Text(
-                    text = if (rows.isEmpty()) title else "$title · ${rows.size} 项",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(8.dp))
-                if (rows.isEmpty()) {
-                    Text(
-                        text = "没有待处理的失败项。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 32.dp),
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 10.dp, bottom = 14.dp)
+                            .align(Alignment.CenterHorizontally)
+                            .size(32.dp, 4.dp)
+                            .clip(CircleShape)
+                            .background(
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                            ),
                     )
-                } else {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.heightIn(max = 430.dp),
-                    ) {
-                        itemsIndexed(rows, key = { _, row -> row.asset.id }) { index, row ->
-                            FailureRow(
-                                item = row,
-                                context = context,
-                                onOpen = { onOpen(rows.map { it.asset }, index) },
-                                onRetry = { onRetry(row.asset.id) },
-                                onDelete = { onDelete(row.asset) },
-                            )
+                    Text(
+                        text = if (rows.isEmpty()) title else "$title · ${rows.size} 项",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    if (rows.isEmpty()) {
+                        Text(
+                            text = "没有待处理的失败项。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 32.dp),
+                        )
+                    } else {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.heightIn(max = 430.dp),
+                        ) {
+                            itemsIndexed(rows, key = { _, row -> row.asset.id }) { index, row ->
+                                FailureRow(
+                                    item = row,
+                                    context = context,
+                                    onOpen = { onOpen(rows.map { it.asset }, index) },
+                                    onRetry = { onRetry(row.asset.id) },
+                                    onDelete = { onDelete(row.asset) },
+                                )
+                            }
                         }
                     }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(onClick = onDismiss) { Text("关闭") }
-                    FilledTonalButton(onClick = onRetryAll, enabled = rows.isNotEmpty()) {
-                        Text("重试失败项")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(onClick = onDismiss) { Text("关闭") }
+                        FilledTonalButton(onClick = onRetryAll, enabled = rows.isNotEmpty()) {
+                            Text("重试失败项")
+                        }
                     }
                 }
             }

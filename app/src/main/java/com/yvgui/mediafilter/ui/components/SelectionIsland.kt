@@ -1,14 +1,6 @@
 package com.yvgui.mediafilter.ui.components
 
-import android.content.ComponentName
-import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.content.pm.ResolveInfo
-import android.net.Uri
-import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -16,11 +8,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,7 +31,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -57,32 +48,32 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.graphics.drawable.toBitmap
+import com.yvgui.mediafilter.data.process.ProcessingManager
+import com.yvgui.mediafilter.data.process.imageLongEdge
 import com.yvgui.mediafilter.data.repository.AssetInfo
 import com.yvgui.mediafilter.data.repository.ManualAlbumCard
 import com.yvgui.mediafilter.data.repository.MediaActionsRepository
 import com.yvgui.mediafilter.domain.model.MediaAsset
 import com.yvgui.mediafilter.domain.model.MediaType
+import com.yvgui.mediafilter.domain.process.PreflightReport
+import com.yvgui.mediafilter.domain.process.ProcessKind
+import com.yvgui.mediafilter.domain.process.ProcessPreset
 import com.yvgui.mediafilter.domain.tag.TagSource
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** The four selection-bar actions that open a secondary island. Share stays a system intent. */
-enum class SelectionPanelType { OPEN_WITH, ALBUM, INFO, DELETE }
+enum class SelectionPanelType { COMPRESS, ALBUM, INFO, DELETE }
 
 /**
  * One open request for the secondary island. A plain class on purpose: each tap creates a
@@ -93,6 +84,7 @@ class SelectionPanelState(
     val sourceIndex: Int,
     val asset: MediaAsset? = null,
     val count: Int = 0,
+    val assets: List<MediaAsset> = emptyList(),
 )
 
 /**
@@ -113,8 +105,9 @@ private fun fadeOf(progress: Float): Float {
 fun SelectionIslandOverlay(
     panel: SelectionPanelState?,
     albums: List<ManualAlbumCard>,
+    processingManager: ProcessingManager,
     onDismissPanel: () -> Unit,
-    onLaunchApp: (Intent) -> Unit,
+    onEnqueued: (taskId: Long, accepted: Int, rejected: Int) -> Unit,
     onPickAlbum: (Long) -> Unit,
     onCreateAlbum: () -> Unit,
     onConfirmDelete: () -> Unit,
@@ -201,9 +194,13 @@ fun SelectionIslandOverlay(
             shadowElevation = 8.dp,
         ) {
             when (current.type) {
-                SelectionPanelType.OPEN_WITH -> OpenWithPanel(
-                    asset = current.asset,
-                    onPick = { intent -> close { onLaunchApp(intent) } },
+                SelectionPanelType.COMPRESS -> CompressPanel(
+                    assets = current.assets,
+                    manager = processingManager,
+                    onCancel = { close(null) },
+                    onEnqueued = { taskId, accepted, rejected ->
+                        close { onEnqueued(taskId, accepted, rejected) }
+                    },
                 )
                 SelectionPanelType.ALBUM -> AlbumPanel(
                     count = current.count,
@@ -222,179 +219,194 @@ fun SelectionIslandOverlay(
     }
 }
 
-private data class AppChoice(
-    val label: String,
-    val icon: ImageBitmap?,
-    val intent: Intent,
-)
-
 @Composable
-private fun OpenWithPanel(
-    asset: MediaAsset?,
-    onPick: (Intent) -> Unit,
+private fun CompressPanel(
+    assets: List<MediaAsset>,
+    manager: ProcessingManager,
+    onCancel: () -> Unit,
+    onEnqueued: (Long, Int, Int) -> Unit,
 ) {
-    val context = LocalContext.current
-    // null while the package manager is still being queried, so the panel can show a
-    // same-height skeleton instead of the "no apps" message it would have to take back.
-    var apps by remember(asset) { mutableStateOf<List<AppChoice>?>(null) }
-    LaunchedEffect(asset) {
-        apps = withContext(Dispatchers.IO) {
-            if (asset == null) emptyList() else resolveViewers(context, asset)
-        }
+    val scope = rememberCoroutineScope()
+    var mode by remember { mutableStateOf(ProcessKind.COMPRESS) }
+    var preset by remember { mutableStateOf(ProcessPreset.DEFAULT) }
+    var report by remember { mutableStateOf<PreflightReport?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var starting by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(mode, preset, assets) {
+        loading = true
+        failure = null
+        report = runCatching { manager.preflight(assets, mode, preset) }
+            .onFailure { failure = it.message ?: "预检失败" }
+            .getOrNull()
+        loading = false
     }
-    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp)) {
-        Text(
-            text = "用其他应用打开",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 8.dp),
-        )
-        Spacer(Modifier.height(8.dp))
-        Box(modifier = Modifier.fillMaxWidth().height(OpenWithRowHeight)) {
-            Crossfade(
-                targetState = apps,
-                animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
-                label = "openWithApps",
-            ) { loaded ->
-                when {
-                    loaded == null -> OpenWithSkeletonRow()
-                    loaded.isEmpty() -> Row(
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.OpenInNew,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = "没有找到可以打开这类文件的应用",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    else -> Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        loaded.forEach { app ->
-                            Column(
-                                modifier = Modifier
-                                    .width(74.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { onPick(app.intent) }
-                                    .padding(vertical = 6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                if (app.icon != null) {
-                                    Image(
-                                        bitmap = app.icon,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(40.dp),
-                                    )
-                                } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            Icons.Outlined.OpenInNew,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = app.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
+
+    val videoCount = assets.count { it.type == MediaType.VIDEO }
+    val imageOnly = videoCount == 0 && assets.isNotEmpty()
+    val accepted = report?.accepted?.size ?: 0
+    val rejected = report?.rejected?.size ?: 0
+    val canStart = report?.canStart == true && !loading && !starting
+    val totalBytes = assets.sumOf { it.sizeBytes }
+
+    fun start() {
+        val current = report ?: return
+        if (!current.canStart) return
+        starting = true
+        failure = null
+        scope.launch {
+            runCatching { manager.enqueue(current) }
+                .onSuccess { taskId ->
+                    starting = false
+                    if (taskId > 0) {
+                        onEnqueued(taskId, current.accepted.size, current.rejected.size)
+                    } else {
+                        failure = "没有可加入任务的文件"
                     }
                 }
-            }
+                .onFailure {
+                    starting = false
+                    failure = it.message ?: "加入任务失败"
+                }
         }
     }
-}
 
-/** Height of the app row, also used by the loading skeleton, so the panel never resizes. */
-private val OpenWithRowHeight = 72.dp
-
-/** Same footprint as a loaded app item: circle plus one text line. */
-@Composable
-private fun OpenWithSkeletonRow() {
-    Row(
-        modifier = Modifier.padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        repeat(3) {
-            Column(
-                modifier = Modifier
-                    .width(74.dp)
-                    .padding(vertical = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                )
-                Spacer(Modifier.height(4.dp))
-                Box(
-                    modifier = Modifier
-                        .width(34.dp)
-                        .height(8.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                )
-            }
-        }
-    }
-}
-
-private fun resolveViewers(context: Context, asset: MediaAsset): List<AppChoice> {
-    val pm = context.packageManager
-    val fallback = if (asset.type == MediaType.VIDEO) "video/*" else "image/*"
-    val base = Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(Uri.parse(asset.uri), asset.mimeType.ifBlank { fallback })
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    val resolved: List<ResolveInfo> = runCatching {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.queryIntentActivities(base, PackageManager.ResolveInfoFlags.of(0L))
-        } else {
-            @Suppress("DEPRECATION")
-            pm.queryIntentActivities(base, 0)
-        }
-    }.getOrDefault(emptyList())
-    return resolved
-        .distinctBy { it.activityInfo.packageName }
-        .mapNotNull { ri ->
-            val label = runCatching { ri.loadLabel(pm).toString() }.getOrNull()
-                ?: return@mapNotNull null
-            val icon = runCatching {
-                ri.loadIcon(pm).toBitmap(96, 96).asImageBitmap()
-            }.getOrNull()
-            val intent = Intent(base).setComponent(
-                ComponentName(ri.activityInfo.packageName, ri.activityInfo.name),
+    Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
+        Text(
+            text = "批量处理",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = if (mode == ProcessKind.REMUX) {
+                "所选 $videoCount 个视频 · 共 ${formatBytes(totalBytes)}"
+            } else {
+                "${assets.size} 项已选 · $videoCount 视频 · ${assets.size - videoCount} 图片 · " +
+                    "共 ${formatBytes(totalBytes)}"
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = mode == ProcessKind.COMPRESS,
+                onClick = { mode = ProcessKind.COMPRESS },
+                label = { Text("压缩") },
             )
-            AppChoice(label = label, icon = icon, intent = intent)
+            FilterChip(
+                selected = mode == ProcessKind.REMUX,
+                onClick = { mode = ProcessKind.REMUX },
+                enabled = !imageOnly,
+                label = { Text("转封装") },
+            )
         }
-        .sortedBy { it.label }
-        .take(12)
+        Spacer(Modifier.height(8.dp))
+        if (mode == ProcessKind.COMPRESS) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ProcessPreset.entries.forEach { option ->
+                    FilterChip(
+                        selected = preset == option,
+                        onClick = { preset = option },
+                        label = {
+                            Text(if (imageOnly) "${option.imageLongEdge} px" else option.label)
+                        },
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = if (loading) {
+                    "正在读取文件信息…"
+                } else {
+                    "预计输出 ${formatRange(report)} · 原文件不会被修改"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Text(
+                text = "只换容器，不重新编码；原文件不会被修改，含不支持的编码时自动跳过。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (!loading && report != null) {
+            val current = report!!
+            if (current.storageShort) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "可用空间不足，预计需要 ${formatBytes(current.requiredBytes)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            if (rejected > 0) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "$rejected 项将跳过，原文件保留",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (mode == ProcessKind.REMUX || accepted == 0) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.secondary
+                    },
+                )
+            }
+        }
+        failure?.let {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = it,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Button(
+            onClick = ::start,
+            enabled = canStart,
+            modifier = Modifier.fillMaxWidth().height(44.dp),
+            shape = RoundedCornerShape(16.dp),
+        ) {
+            Text(
+                text = compressLabel(mode, loading, starting, accepted, rejected, report != null),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        TextButton(
+            onClick = onCancel,
+            modifier = Modifier.align(Alignment.CenterHorizontally),
+        ) {
+            Text("取消")
+        }
+    }
+}
+
+private fun compressLabel(
+    mode: ProcessKind,
+    loading: Boolean,
+    starting: Boolean,
+    accepted: Int,
+    rejected: Int,
+    hasReport: Boolean,
+): String {
+    if (loading) return "正在预检…"
+    if (starting) return "正在加入任务…"
+    if (!hasReport) return "预检失败"
+    if (accepted == 0) {
+        return if (mode == ProcessKind.REMUX) "没有可转封装的视频" else "没有可处理的项"
+    }
+    if (rejected > 0) return "跳过并继续 $accepted 项"
+    return "开始${mode.title} $accepted 项"
+}
+
+private fun formatRange(report: PreflightReport?): String {
+    if (report == null || report.accepted.isEmpty()) return "—"
+    return "${formatBytes(report.estimatedLowBytes)}–${formatBytes(report.estimatedHighBytes)}"
 }
 
 @Composable
