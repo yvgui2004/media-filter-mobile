@@ -76,6 +76,7 @@ import com.yvgui.mediafilter.ui.gallery.GalleryRoute
 import com.yvgui.mediafilter.ui.search.SearchRoute
 import com.yvgui.mediafilter.ui.settings.CloudSettingsRoute
 import com.yvgui.mediafilter.ui.tasks.BatchActionSheet
+import com.yvgui.mediafilter.ui.tasks.LocalFailureSheet
 import com.yvgui.mediafilter.ui.tasks.TaskCenterRoute
 import com.yvgui.mediafilter.ui.viewer.MediaViewerScreen
 import com.yvgui.mediafilter.ui.viewer.ViewerRequest
@@ -110,6 +111,7 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
     var panel by remember { mutableStateOf<SelectionPanelState?>(null) }
     var pendingDelete by remember { mutableStateOf<List<MediaAsset>>(emptyList()) }
     var batchOpen by remember { mutableStateOf(false) }
+    var showLocalFailures by remember { mutableStateOf(false) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -340,6 +342,10 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                                     },
                                     selection = selection,
                                     onOpenViewer = ::openViewer,
+                                    onShowFailures = {
+                                        selection.clear()
+                                        showLocalFailures = true
+                                    },
                                 )
                                 1 -> SmartAlbumsRoute(
                                     onOpenAlbum = { destination ->
@@ -368,6 +374,7 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                                         scope.launch { pagerState.animateScrollToPage(0) }
                                     },
                                     onDeleteAssets = { assets -> deleteAssets(assets) },
+                                    onShowLocalFailures = { showLocalFailures = true },
                                 )
                             }
                         }
@@ -477,6 +484,20 @@ fun MediaFilterApp(startPage: Int = 0, modifier: Modifier = Modifier) {
                 createAlbumOpen = false
                 createAlbumAndAdd(name)
             },
+        )
+    }
+    if (showLocalFailures) {
+        LocalFailureSheet(
+            tagging = app.taggingManager,
+            onRetryAll = {
+                app.taggingManager.retryFailed()
+                scope.launch {
+                    snackbarHostState.showSnackbar("已重新排队本机识别的失败项")
+                }
+            },
+            onRetry = { assetId -> app.taggingManager.retryFailedAsset(assetId) },
+            onDelete = { asset -> deleteAssets(listOf(asset.toDomain())) },
+            onDismiss = { showLocalFailures = false },
         )
     }
 }

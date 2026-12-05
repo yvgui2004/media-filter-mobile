@@ -110,6 +110,9 @@ private enum class TaskFilter(val label: String) {
     DONE("已结束"),
 }
 
+/** Kept in sync with TaggingManager's retry limit. */
+private const val MAX_TAGGING_ATTEMPTS = 3
+
 private sealed interface RecentEntry {
     val id: Long
     val finishedAt: Long?
@@ -136,6 +139,7 @@ fun TaskCenterRoute(
     onOpenSettings: () -> Unit,
     onGoGallery: () -> Unit,
     onDeleteAssets: (List<MediaAsset>) -> Unit,
+    onShowLocalFailures: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -160,7 +164,6 @@ fun TaskCenterRoute(
     var loadingCandidates by remember { mutableStateOf(false) }
     var candidateRequest by remember { mutableStateOf(0) }
     var resultTaskId by remember { mutableStateOf<Long?>(null) }
-    var showLocalFailures by remember { mutableStateOf(false) }
     var failureBatchId by remember { mutableStateOf<Long?>(null) }
 
     val activeTasks = tasks.filter { ProcessState.fromValue(it.state).isActive }
@@ -297,7 +300,7 @@ fun TaskCenterRoute(
                                 note("已暂停识别，已有标签保留")
                             },
                             onResume = { tagging.start(force = true) },
-                            onShowFailures = { showLocalFailures = true },
+                            onShowFailures = onShowLocalFailures,
                         )
                     }
                 }
@@ -449,18 +452,6 @@ fun TaskCenterRoute(
             taskId = taskId,
             manager = manager,
             onDismiss = { resultTaskId = null },
-        )
-    }
-    if (showLocalFailures) {
-        LocalFailureSheet(
-            tagging = tagging,
-            onRetryAll = {
-                tagging.retryFailed()
-                note("已重新排队本机识别的失败项")
-            },
-            onRetry = { assetId -> tagging.retryFailedAsset(assetId) },
-            onDelete = { asset -> onDeleteAssets(listOf(asset.toDomain())) },
-            onDismiss = { showLocalFailures = false },
         )
     }
     failureBatchId?.let { batchId ->
@@ -759,9 +750,9 @@ private fun RecognitionCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.End,
         ) {
-            if (state.permanentFailed > 0) {
+            if (state.failed > 0) {
                 TextButton(onClick = onShowFailures) {
-                    Text("查看失败 ${state.permanentFailed}")
+                    Text("查看失败 ${state.failed}")
                 }
             }
             if (running) {
@@ -1219,7 +1210,7 @@ private data class FailureItem(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LocalFailureSheet(
+fun LocalFailureSheet(
     tagging: TaggingManager,
     onRetryAll: () -> Unit,
     onRetry: (Long) -> Unit,
@@ -1230,7 +1221,7 @@ private fun LocalFailureSheet(
         .collectAsStateWithLifecycle(initialValue = emptyList())
     FailureSheet(
         title = "本机识别失败",
-        subtitle = "已尝试 3 次，不再自动重试。可以单独重试，或直接从相册删除。",
+        subtitle = "失败项会自动退避重试，满 3 次后标记为「处理失败」并停止；也可以立即重试或删除。",
         rows = rows.map { FailureItem(it.asset, it.attempts, it.lastError) },
         onRetryAll = onRetryAll,
         onRetry = onRetry,
@@ -1403,14 +1394,20 @@ private fun FailureRow(
             )
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
+                val exhausted = item.attempts >= MAX_TAGGING_ATTEMPTS
+                val chipColor = if (exhausted) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.secondary
+                }
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
+                    color = chipColor.copy(alpha = 0.12f),
                 ) {
                     Text(
-                        text = "处理失败",
+                        text = if (exhausted) "处理失败" else "等待重试",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
+                        color = chipColor,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                 }

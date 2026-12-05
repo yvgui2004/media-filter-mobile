@@ -3,6 +3,7 @@ package com.yvgui.mediafilter.ui.gallery
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -77,6 +78,7 @@ fun GalleryRoute(
     onOpenSettings: () -> Unit,
     selection: SelectionController,
     onOpenViewer: (List<MediaAsset>, Int) -> Unit,
+    onShowFailures: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -127,7 +129,7 @@ fun GalleryRoute(
             onRefresh = viewModel::startSync,
             onStartTagging = viewModel::startTagging,
             onPauseTagging = viewModel::pauseTagging,
-            onRetryTagging = viewModel::retryTagging,
+            onShowFailures = onShowFailures,
             onOpenSearch = onOpenSearch,
             onOpenSettings = onOpenSettings,
             selection = selection,
@@ -210,7 +212,7 @@ private fun GalleryScreen(
     onRefresh: () -> Unit,
     onStartTagging: () -> Unit,
     onPauseTagging: () -> Unit,
-    onRetryTagging: () -> Unit,
+    onShowFailures: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
     selection: SelectionController,
@@ -260,7 +262,7 @@ private fun GalleryScreen(
                     state = tagging,
                     onStart = onStartTagging,
                     onPause = onPauseTagging,
-                    onRetry = onRetryTagging,
+                    onShowFailures = onShowFailures,
                 )
             }
             if (state.error != null && state.assets.isNotEmpty()) {
@@ -382,7 +384,7 @@ private fun TaggingBanner(
     state: TaggingState,
     onStart: () -> Unit,
     onPause: () -> Unit,
-    onRetry: () -> Unit,
+    onShowFailures: () -> Unit,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -421,7 +423,9 @@ private fun TaggingBanner(
                 }
                 when {
                     state.running -> TextButton(onClick = onPause) { Text("暂停") }
-                    state.failed > 0 -> TextButton(onClick = onRetry) { Text("重试失败") }
+                    state.failed > 0 -> TextButton(onClick = onShowFailures) {
+                        Text("查看失败 ${state.failed}")
+                    }
                     else -> TextButton(onClick = onStart) {
                         Text(if (state.paused) "继续" else "开始")
                     }
@@ -434,18 +438,32 @@ private fun TaggingBanner(
                     .fillMaxWidth()
                     .height(3.dp),
             )
-            Text(
-                text = buildString {
-                    append("待识别 ${state.pending + state.active}")
-                    if (state.failed > 0) append(" · 失败 ${state.failed}")
-                    state.lastError?.let { append(" · $it") }
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = buildString {
+                        append("待识别 ${state.pending + state.active}")
+                        if (state.failed > 0) append(" · 失败 ${state.failed}")
+                        state.lastError?.let { append(" · $it") }
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                // While the worker is busy the top action is「暂停」, so keep the failure
+                // list reachable from the status line too.
+                if (state.running && state.failed > 0) {
+                    Text(
+                        text = "查看失败 ${state.failed} ›",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clickable(onClick = onShowFailures)
+                            .padding(start = 8.dp),
+                    )
+                }
+            }
         }
     }
 }

@@ -134,29 +134,17 @@ interface TaggingDao {
     )
     suspend fun resetFailedJobs(now: Long)
 
-    /** Permanently failed assets (attempts exhausted), newest first, with their reason. */
+    /** Failed assets, newest first, with their reason; includes retries still in backoff. */
     @Query(
         """
         SELECT a.*, COALESCE(j.attempts, 0) AS attempts, j.last_error AS last_error
         FROM media_asset a
         LEFT JOIN tag_job j ON j.asset_id = a.id
         WHERE a.deleted_at_ms IS NULL AND a.tag_status = 3
-          AND COALESCE(j.attempts, 0) >= 3
         ORDER BY a.tagged_at_ms DESC, a.id DESC
         """,
     )
     fun observeFailures(): Flow<List<LocalFailureRow>>
-
-    /** Failed assets whose retries are exhausted; drives the failure-list entry point. */
-    @Query(
-        """
-        SELECT COUNT(*) FROM media_asset a
-        LEFT JOIN tag_job j ON j.asset_id = a.id
-        WHERE a.deleted_at_ms IS NULL AND a.tag_status = 3
-          AND COALESCE(j.attempts, 0) >= 3
-        """,
-    )
-    fun observePermanentFailureCount(): Flow<Int>
 
     @Query("DELETE FROM asset_tag WHERE tag_id = :tagId AND asset_id IN (:assetIds)")
     suspend fun deleteAssetTags(assetIds: List<Long>, tagId: String)

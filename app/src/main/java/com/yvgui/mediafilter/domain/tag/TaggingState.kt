@@ -31,7 +31,6 @@ data class TaggingState(
     val active: Int = 0,
     val done: Int = 0,
     val failed: Int = 0,
-    val permanentFailed: Int = 0,
     val total: Int = 0,
     val lastError: String? = null,
 ) {

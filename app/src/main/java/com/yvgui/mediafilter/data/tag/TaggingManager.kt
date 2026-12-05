@@ -60,11 +60,10 @@ class TaggingManager(context: Context) {
 
     val state: StateFlow<TaggingState> = combine(
         dao.observeCounts(),
-        dao.observePermanentFailureCount(),
         _running,
         _paused,
         _lastError,
-    ) { counts, permanent, running, paused, error ->
+    ) { counts, running, paused, error ->
         TaggingState(
             running = running,
             paused = paused,
@@ -72,7 +71,6 @@ class TaggingManager(context: Context) {
             active = counts.active,
             done = counts.done,
             failed = counts.failed,
-            permanentFailed = permanent,
             total = counts.total,
             lastError = error,
         )
